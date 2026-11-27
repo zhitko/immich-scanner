@@ -9,6 +9,14 @@ laptop (USB scanner)
   scan the bed → detect and review → upload each crop to Immich
 ```
 
+![Scans on the desk](docs/screenshots/scans.png)
+
+![Reviewing detected photos](docs/screenshots/review.png)
+
+![Individual photos](docs/screenshots/photos.png)
+
+![Collection statistics](docs/screenshots/statistics.png)
+
 ## Run with Docker
 
 ```bash
