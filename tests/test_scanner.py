@@ -32,13 +32,27 @@ def test_full_bed_command_omits_geometry() -> None:
     assert command == [
         "scanimage",
         "--format=tiff",
-        "--resolution=600",
         "--mode=Color",
-        "--depth=16",
+        "--resolution=600",
         "--output-file=/data/captures/last-scan.tif",
+        "--depth=16",
         "--device-name",
         "genesys:libusb:002:006",
     ]
+
+
+@pytest.mark.parametrize("device", ["pixma:04A91912_123456", "net:scanner:pixma:04A91912_123456"])
+@pytest.mark.parametrize(
+    ("mode", "expected"), [("Color", "48 bits color"), ("Gray", "16 bits gray")]
+)
+def test_pixma_selects_depth_through_mode(device: str, mode: str, expected: str) -> None:
+    request = ScanRequest(
+        device_name=device, resolution_dpi=300, image_format="tiff", mode=mode
+    )
+    command = build_scan_command(request, Path("bed.tif"))
+    assert f"--mode={expected}" in command
+    assert not any(arg.startswith("--depth") for arg in command)
+    assert command.index(f"--mode={expected}") < command.index("--resolution=300")
 
 
 def test_optional_window_is_passed_in_millimetres() -> None:
@@ -83,6 +97,44 @@ def test_scan_failure_raises(tmp_path: Path) -> None:
         scanner.scan(
             ScanRequest(resolution_dpi=300, image_format="tiff", mode="Color"),
             destination,
+        )
+
+
+def test_scan_resolves_default_pixma_device(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    destination = tmp_path / "bed.tif"
+
+    def runner(command, **_kwargs):  # type: ignore[no-untyped-def]
+        calls.append(command)
+        if command == ["scanimage", "-L"]:
+            return subprocess.CompletedProcess(
+                command, 0,
+                stdout=(
+                    "device `pixma:04A91912_123456' is a "
+                    "CANON CanoScan LiDE 400 multi-function peripheral\n"
+                ),
+                stderr="",
+            )
+        destination.write_bytes(b"scan data")
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    request = ScanRequest(resolution_dpi=300, image_format="tiff", mode="Color")
+    SaneScanner(runner=runner).scan(request, destination)
+    assert len(calls) == 2
+    assert "--mode=48 bits color" in calls[1]
+    assert "--depth=16" not in calls[1]
+    assert calls[1][-2:] == ["--device-name", "pixma:04A91912_123456"]
+    assert request.device_name == ""
+
+
+def test_scan_without_devices_raises(tmp_path: Path) -> None:
+    def runner(command, **_kwargs):  # type: ignore[no-untyped-def]
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    with pytest.raises(ScannerError, match="no scanners found"):
+        SaneScanner(runner=runner).scan(
+            ScanRequest(resolution_dpi=300, image_format="tiff", mode="Color"),
+            tmp_path / "bed.tif",
         )
 
 

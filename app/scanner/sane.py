@@ -40,6 +40,13 @@ class SaneScanner:
         return parse_device_list(completed.stdout)
 
     def scan(self, request: ScanRequest, destination: Path) -> None:
+        if not request.device_name:
+            # Resolve the same first device scanimage would use so the command
+            # builder can select the backend's high-bit-depth options.
+            devices = self.list_devices()
+            if not devices:
+                raise ScannerError("no scanners found")
+            request = request.model_copy(update={"device_name": devices[0].name})
         destination.parent.mkdir(parents=True, exist_ok=True)
         command = build_scan_command(request, destination)
         try:

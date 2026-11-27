@@ -14,14 +14,22 @@ def build_scan_command(request: ScanRequest, destination: Path) -> list[str]:
     wants a smaller window.
     """
 
+    # PIXMA selects sample depth through the mode, not a --depth option.
+    # Also recognize PIXMA devices accessed through SANE's net backend.
+    pixma = re.search(r"(?:^|:)pixma:", request.device_name) is not None
+    mode = request.mode
+    if pixma:
+        mode = {"Color": "48 bits color", "Gray": "16 bits gray"}.get(mode, mode)
+
     command = [
         "scanimage",
         f"--format={request.image_format}",
+        f"--mode={mode}",
         f"--resolution={request.resolution_dpi}",
-        f"--mode={request.mode}",
-        "--depth=16",
         f"--output-file={destination}",
     ]
+    if not pixma:
+        command.append("--depth=16")
     if request.device_name:
         command.extend(["--device-name", request.device_name])
     if request.width_mm is not None:
