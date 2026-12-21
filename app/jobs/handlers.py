@@ -1,7 +1,9 @@
 import hashlib
 import json
 import logging
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -61,27 +63,50 @@ def handle_upload(session: Session, job, services: Services) -> None:
     stored = load_settings(session)
     if not stored.immich_base_url or not stored.immich_api_key:
         raise ImmichError("Immich URL and API key are required")
-    image, _dpi = load_rgb(services.storage.absolute(scan.original_path), working=True)
+    image = None
+    force = bool(payload.get("force_upload")) or bool(requested)
     gateway = services.build_gateway(stored.immich_base_url, stored.immich_api_key)
     errors: list[str] = []
     try:
-        for region in regions:
-            region_id = region.id
-            try:
-                _upload_region(
-                    session, services, gateway, scan, region, image, stored,
-                    force_upload=bool(payload.get("force_upload")) or bool(requested),
-                )
-                session.commit()
-            except Exception as exc:
-                session.rollback()
-                failed = session.get(Region, region_id)
-                if failed is not None:
-                    failed.upload_status = "failed"
-                    failed.upload_error = f"{type(exc).__name__}: {exc}"[:2000]
-                    failed.updated_at = utcnow()
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="photo-export") as pool:
+            for region, prepared in _prepare_uploads(pool, services, scan, regions, stored, force):
+                region_id = region.id
+                try:
+                    region.upload_status = "uploading"
+                    region.upload_error = None
+                    region.updated_at = utcnow()
                     session.commit()
-                errors.append(f"{region_id}: {exc}")
+                    photo = None
+                    if prepared is not None:
+                        photo = prepared.result()
+                    elif _needs_file(region, force):
+                        if image is None:
+                            original = services.storage.absolute(scan.original_path)
+                            image, _dpi = load_rgb(original, working=True)
+                        cropped = upright_crop(
+                            image,
+                            region.center_x,
+                            region.center_y,
+                            region.width,
+                            region.height,
+                            region.angle_deg,
+                            region.quarter_turns,
+                        )
+                        photo = _export_photo(
+                            **_export_args(services, scan, region, stored), cropped=cropped
+                        )
+                        del cropped
+                    _upload_region(session, gateway, region, photo)
+                    session.commit()
+                except Exception as exc:
+                    session.rollback()
+                    failed = session.get(Region, region_id)
+                    if failed is not None:
+                        failed.upload_status = "failed"
+                        failed.upload_error = f"{type(exc).__name__}: {exc}"[:2000]
+                        failed.updated_at = utcnow()
+                        session.commit()
+                    errors.append(f"{region_id}: {exc}")
     finally:
         gateway.close()
     current = session.get(Scan, scan.id)
@@ -171,46 +196,95 @@ def _replace_open_regions(session: Session, scan: Scan, detected) -> None:
         )
 
 
-def _upload_region(
-    session, services, gateway, scan, region, image, stored, *, force_upload: bool = False
-) -> None:
-    region.upload_status = "uploading"
-    region.upload_error = None
-    region.updated_at = utcnow()
-    session.commit()
-    signature = content_signature(region)
-    content_changed = region.immich_asset_id is None or region.uploaded_crop_signature != signature
-    if content_changed or force_upload:
-        cropped, output_dpi = _pixels_for_upload(services, scan, region, image)
-        taken = region.taken_at if isinstance(region.taken_at, datetime) else None
-        exif = build_exif(
+def _needs_file(region: Region, force: bool) -> bool:
+    return (
+        force
+        or not region.immich_asset_id
+        or region.uploaded_crop_signature != content_signature(region)
+    )
+
+
+def _prepare_uploads(pool, services, scan, regions, stored, force):
+    # Keep only the current and next export in flight. ORM and HTTP stay on the job thread.
+    pending = {}
+    for index, region in enumerate(regions):
+        for offset in range(index, min(index + 2, len(regions))):
+            item = regions[offset]
+            if offset in pending or item.upload_source != "retouch":
+                continue
+            try:
+                if not _needs_file(item, force):
+                    continue
+                if not retouch_is_current(item) or not item.retouch_path:
+                    raise RuntimeError(
+                        "The retouched version is not ready for this crop. "
+                        "Run retouch again, or upload the original."
+                    )
+                pending[offset] = pool.submit(
+                    _export_photo,
+                    **_export_args(services, scan, item, stored),
+                    source=services.storage.absolute(item.retouch_path),
+                )
+            except Exception as exc:
+                pending[offset] = Future()
+                pending[offset].set_exception(exc)
+        yield region, pending.pop(index, None)
+
+
+def _export_args(services, scan, region, stored):
+    taken = region.taken_at if isinstance(region.taken_at, datetime) else None
+    extension = "jpg" if stored.output_format == "jpeg" else "png"
+    width = region.height if region.quarter_turns % 2 else region.width
+    return dict(
+        target=services.storage.absolute(f"scans/{scan.id}/outputs/{region.id}.{extension}"),
+        filename=f"scan-{scan.id[:8]}-{region.position:02d}.{extension}",
+        output_format=stored.output_format,
+        quality=stored.jpeg_quality,
+        dpi=scan.dpi,
+        upright_width=max(1, int(round(width))),
+        taken=taken,
+        exif=build_exif(
             taken_at=taken,
             latitude=region.latitude,
             longitude=region.longitude,
             description=region.description,
-        )
-        extension = "jpg" if stored.output_format == "jpeg" else "png"
-        content_type = "image/jpeg" if extension == "jpg" else "image/png"
-        relative = f"scans/{scan.id}/outputs/{region.id}.{extension}"
-        target = services.storage.absolute(relative)
-        save_rgb(
-            cropped,
-            target,
-            stored.output_format,
-            jpeg_quality=stored.jpeg_quality,
-            exif=exif,
-            dpi=output_dpi,
-        )
-        content = target.read_bytes()
-        stamp = format_immich_datetime(taken or datetime.now(UTC))
-        photo = PhotoUpload(
-            filename=f"scan-{scan.id[:8]}-{region.position:02d}.{extension}",
-            content=content,
-            content_type=content_type,
-            file_created_at=stamp,
-            file_modified_at=stamp,
-            sha1=hashlib.sha1(content).hexdigest(),
-        )
+        ),
+    )
+
+
+def _export_photo(
+    *,
+    target,
+    filename,
+    output_format,
+    quality,
+    dpi,
+    upright_width,
+    taken,
+    exif,
+    source: Path | None = None,
+    cropped=None,
+) -> PhotoUpload:
+    if source is not None:
+        cropped, _ = load_rgb(source)
+        if dpi:
+            dpi = max(1, int(round(dpi * (cropped.shape[1] / upright_width))))
+    save_rgb(cropped, target, output_format, jpeg_quality=quality, exif=exif, dpi=dpi)
+    content = target.read_bytes()
+    stamp = format_immich_datetime(taken or datetime.now(UTC))
+    return PhotoUpload(
+        filename=filename,
+        content=content,
+        content_type="image/jpeg" if output_format == "jpeg" else "image/png",
+        file_created_at=stamp,
+        file_modified_at=stamp,
+        sha1=hashlib.sha1(content).hexdigest(),
+    )
+
+
+def _upload_region(session, gateway, region, photo: PhotoUpload | None) -> None:
+    if photo is not None:
+        signature = content_signature(region)
         if region.immich_asset_id:
             result = gateway.replace_asset(region.immich_asset_id, photo)
         else:
@@ -247,39 +321,6 @@ def _upload_region(
     region.uploaded_at = utcnow()
     region.upload_error = None
     region.updated_at = utcnow()
-
-
-def _pixels_for_upload(services, scan: Scan, region: Region, image):
-    if region.upload_source != "retouch":
-        cropped = upright_crop(
-            image,
-            region.center_x,
-            region.center_y,
-            region.width,
-            region.height,
-            region.angle_deg,
-            region.quarter_turns,
-        )
-        return cropped, scan.dpi
-    if not retouch_is_current(region) or not region.retouch_path:
-        raise RuntimeError(
-            "The retouched version is not ready for this crop. "
-            "Run retouch again, or upload the original."
-        )
-    derivative, _dpi = load_rgb(services.storage.absolute(region.retouch_path))
-    return derivative, _scaled_dpi(scan, region, derivative)
-
-
-def _scaled_dpi(scan: Scan, region: Region, derivative) -> int | None:
-    """A current derivative was made from this geometry, so its crop width is known."""
-
-    if not scan.dpi:
-        return scan.dpi
-    crop_w = max(1, int(round(region.width)))
-    crop_h = max(1, int(round(region.height)))
-    upright_w = crop_h if region.quarter_turns % 2 else crop_w
-    scale = derivative.shape[1] / upright_w
-    return max(1, int(round(scan.dpi * scale)))
 
 
 def _new_id() -> str:

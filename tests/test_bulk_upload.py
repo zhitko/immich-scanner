@@ -61,6 +61,34 @@ def test_queues_selected_photos_once_per_scan_and_worker_completes(client, app_b
     ).json()["queued"] == 3
 
 
+def test_retouch_batch_needs_no_original_and_isolates_bad_png(client, app_bundle, photos):
+    app, services = app_bundle
+    gateway = RecordingImmich()
+    services.build_gateway = lambda _url, _key: gateway
+    settings = client.get("/api/settings").json()
+    settings.update(immich_base_url="http://immich:2283", immich_api_key="test-key")
+    client.put("/api/settings", json=settings)
+    with services.session_factory() as session:
+        regions = [session.get(Region, photo["id"]) for photo in photos]
+        scan = session.get(Scan, regions[0].scan_id)
+        original = services.storage.absolute(scan.original_path)
+        for index, region in enumerate(regions):
+            region.upload_source = "retouch"
+            region.retouch_status = "ready"
+            region.retouch_path = f"result-{index}.png"
+            region.retouch_signature = expected_retouch_signature(region)
+            path = services.storage.absolute(region.retouch_path)
+            path.write_bytes(b"broken" if index == 1 else original.read_bytes())
+        session.commit()
+        original.unlink()
+        expected = [f"scan-{scan.id[:8]}-{r.position:02d}.jpg" for r in regions[::2]]
+    assert client.post("/api/uploads/bulk", json={}).json()["queued"] == 3
+    assert app.state.worker.process_available() == 1
+    assert [photo.filename for photo in gateway.uploads] == expected
+    with services.session_factory() as session:
+        assert session.get(Region, photos[1]["id"]).upload_status == "failed"
+
+
 def test_skips_busy_and_stale_retouch_without_changing_version(client, app_bundle, photos):
     _app, services = app_bundle
     with services.session_factory() as session:

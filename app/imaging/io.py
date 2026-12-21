@@ -13,6 +13,8 @@ def as_float_rgb(image: np.ndarray) -> np.ndarray:
 
 
 def as_byte_rgb(image: np.ndarray) -> np.ndarray:
+    if image.dtype == np.uint8:
+        return image
     return np.clip(np.rint(as_float_rgb(image)), 0, 255).astype(np.uint8)
 
 
@@ -22,7 +24,9 @@ def load_rgb(path: Path, *, working: bool = False) -> tuple[np.ndarray, int | No
         # Pillow silently reduces 16-bit RGB PNG/TIFF to eight bits. Decode
         # these with OpenCV, retaining Pillow for metadata and other modes.
         decoded = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
-        if decoded is not None and decoded.dtype == np.uint16:
+        if decoded is not None and (
+            decoded.dtype == np.uint16 or (image.format == "PNG" and decoded.dtype == np.uint8)
+        ):
             if decoded.ndim == 2:
                 rgb = np.repeat(decoded[..., None], 3, axis=2)
             else:
