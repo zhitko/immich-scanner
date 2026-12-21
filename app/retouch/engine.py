@@ -13,6 +13,7 @@ from app.retouch.corners import (
     corner_context,
     light_corner_mask,
     normalize_edge_fade,
+    remove_scanner_frame,
 )
 from app.retouch.detection import learned_scratch_mask
 from app.retouch.imageops import (
@@ -90,6 +91,11 @@ class OnnxRetoucher:
         # Real-ESRGAN pass after that: both networks emit 4×, so a second pass
         # would enlarge twice. Faces run last and see the image that will be saved.
         result = as_float_rgb(image)
+        if options.scanner_frame:
+            _announce(on_stage, "Removing scanner frames")
+            result = remove_scanner_frame(result)
+            if budget is not None:
+                budget.add(1)
         if options.light_corners:
             _announce(on_stage, "Detecting light corner damage")
             mask = light_corner_mask(result)
@@ -108,6 +114,7 @@ class OnnxRetoucher:
                 del context, holes
             elif budget is not None:
                 budget.add(1)
+        if options.edge_fade:
             _announce(on_stage, "Normalizing faded edges")
             result = normalize_edge_fade(result, options.edge_strength)
             if budget is not None:
@@ -207,7 +214,7 @@ class OnnxRetoucher:
         total = 0
         total += int(options.dust) + int(options.deblur) + int(options.gentle_denoise)
         total += int(options.paper_mesh) + int(options.paper_embossed)
-        total += 2 * int(options.light_corners)
+        total += int(options.light_corners) + int(options.edge_fade) + int(options.scanner_frame)
         total += int(options.upscale and options.output_scale == 2)
         face_estimate = 0
         if options.scratches:

@@ -89,6 +89,8 @@ describe('BulkRetouchPage', () => {
         paper_mesh: false,
         paper_embossed: false,
         light_corners: true,
+        edge_fade: false,
+        scanner_frame: false,
         output_scale: 2,
       },
       state: 'all',

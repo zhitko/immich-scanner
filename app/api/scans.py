@@ -60,6 +60,8 @@ _RETOUCH_FIELDS = {
     "retouch_paper_mesh",
     "retouch_paper_embossed",
     "retouch_light_corners",
+    "retouch_edge_fade",
+    "retouch_scanner_frame",
     "retouch_edge_strength",
     "retouch_output_scale",
 }
@@ -303,6 +305,8 @@ def retouch_region(
     region.retouch_paper_mesh = body.paper_mesh
     region.retouch_paper_embossed = body.paper_embossed
     region.retouch_light_corners = body.light_corners
+    region.retouch_edge_fade = body.edge_fade
+    region.retouch_scanner_frame = body.scanner_frame
     region.retouch_edge_strength = body.edge_strength
     region.retouch_output_scale = body.output_scale
     region.updated_at = utcnow()
@@ -459,6 +463,8 @@ def _apply_patch(scan: Scan, region: Region, body: RegionPatch) -> None:
         "retouch_paper_mesh",
         "retouch_paper_embossed",
         "retouch_light_corners",
+        "retouch_edge_fade",
+        "retouch_scanner_frame",
         "retouch_edge_strength",
         "retouch_output_scale",
     ):

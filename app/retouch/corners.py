@@ -185,39 +185,66 @@ def _opaque_strip(view: np.ndarray, candidate: np.ndarray, short: int) -> np.nda
     return candidate & accepted[:, None]
 
 
-def _border_mask(sample: np.ndarray) -> np.ndarray:
-    """Include thin scanner frames and bright strips, with sustained edge support."""
+def _frame_width(view: np.ndarray, short: int) -> int:
+    """A scanner rim is thin, straight and consistent along almost the whole side."""
+    limit = max(1, round(short * .012))
+    depth = max(2, round(short * .03))
+    reference = max(depth + 2, round(short * .06))
+    gray = view[:, :reference].mean(2)
+    baseline = np.median(gray[:, depth:], axis=1)
+    band = gray[:, :limit]
+    delta = band - baseline[:, None]
+    dark = np.mean(delta < -22, axis=0) > .85
+    white = (np.mean(delta > 30, axis=0) > .85) & (np.median(band, axis=0) > 210)
+    # Ignore crossing borders at either end when estimating uniformity.
+    low, high = np.percentile(band, [5, 95], axis=0)
+    hits = np.flatnonzero((dark | white) & (high - low < 36))
+    if not len(hits):
+        return 0
+    # Follow the antialiased transition until most lines have returned to
+    # scene brightness. A pale chip behind a dark rim also counts as recovery.
+    last = int(hits[-1])
+    sign = -1 if dark[last] else 1
+    for end in range(last + 1, limit + 2):
+        # White paper that widens into a worn corner belongs to damage repair.
+        if np.mean(sign * (gray[:, end] - baseline) > 18) < (.2 if sign < 0 else .05):
+            # Skip the antialiased lip of a soft scanner line. Reflecting
+            # that lip would turn it into a visible seam inside the photo.
+            if high[last] - low[last] > 3:
+                end += max(1, round(short * .0025))
+            return end
+    return 0  # Broad bright or dark scene content.
+
+
+def remove_scanner_frame(image: np.ndarray) -> np.ndarray:
+    """Reflect neighbouring scan pixels into the frame without cropping or LaMa."""
+    if min(image.shape[:2]) < 64:
+        return image.copy()
+    sample = _sample(image)
     short = min(sample.shape[:2])
-    depth = max(2, round(short * 0.03))
-    reference = max(depth + 2, round(short * 0.06))
-    frame_depth = max(1, round(short * 0.012))
-    result = np.zeros(sample.shape[:2], np.uint8)
+    result = image.copy()
+    if short < 32:
+        return result
     for view, target in zip(_edge_views(sample), _edge_views(result), strict=True):
-        # A scanner frame is a thin, straight, dark run along most of an edge.
-        baseline = np.median(view[:, depth:reference], axis=1)
-        dark = np.mean(baseline[:, None] - view[:, :frame_depth], axis=2)
-        # Test uniformity along each column, not across the frame: a thin
-        # black line often has a pale outer lip and antialiased transitions.
-        columns = (np.mean(dark > 22, axis=0) > .85) & (
-            np.std(view[:, :frame_depth].mean(2), axis=0) < 12
-        )
-        frame = 0
-        for x in range(frame_depth):
-            if columns[x]:
-                frame = x + 1
-        if frame:
-            target[:, :frame + 1] = 1
-            dark_rows = np.mean(baseline[:, None] - view[:, :depth], axis=2) > 22
-            for y, row in enumerate(dark_rows):
-                hits = np.flatnonzero(row)
-                if len(hits) and hits[0] <= frame and hits[-1] < depth - 1:
-                    target[y, :int(hits[-1]) + 2] = 1
-        strip = _bright_edge_strip(view, short, frame)
-        target[:, frame:] |= _opaque_strip(view[:, frame:], strip[:, frame:], short)
+        width = _frame_width(view, short)
+        if width:
+            size = round(width * target.shape[1] / view.shape[1])
+            target[:, :size] = target[:, size:2 * size][:, ::-1]
     return result
 
 
-def _bright_edge_strip(view: np.ndarray, short: int, frame: int) -> np.ndarray:
+def _border_mask(sample: np.ndarray, frames: list[int]) -> np.ndarray:
+    """Select damaged paper strips, excluding straight scanner frames."""
+    short = min(sample.shape[:2])
+    result = np.zeros(sample.shape[:2], np.uint8)
+    for view, target, frame in zip(_edge_views(sample), _edge_views(result), frames, strict=True):
+        interior = view[:, frame:]
+        strip = _bright_edge_strip(interior, short)
+        target[:, frame:] |= _opaque_strip(interior, strip, short)
+    return result
+
+
+def _bright_edge_strip(view: np.ndarray, short: int) -> np.ndarray:
     """Follow a confirmed pale strip to its local return to interior tones.
 
     Wider reference bands avoid estimating the scene from damaged paper. Each
@@ -228,7 +255,7 @@ def _bright_edge_strip(view: np.ndarray, short: int, frame: int) -> np.ndarray:
     reach = max(4, round(short * 0.12))
     smooth = cv2.GaussianBlur(view[:, :reach], (1, 0), sigmaX=0,
                               sigmaY=max(1, short * 0.012))
-    entry = max(frame + 2, round(short * 0.012))
+    entry = max(2, round(short * 0.012))
     for fraction in (0.03, 0.05, 0.08):
         depth = max(3, round(short * fraction))
         stop = min(reach, max(depth + 2, round(depth * 1.5)))
@@ -507,7 +534,7 @@ def light_corner_mask(image: np.ndarray) -> np.ndarray:
 
     Work at a bounded resolution so the geometry is independent of scan DPI.
     Corner chips need a strong bright core and a small footprint. Sustained
-    narrow bright strips and dark scanner frames are also included. Broad
+    narrow bright strips are also included. Broad
     fading is handled by a separate tonal correction, never by this fill mask.
     """
     height, width = image.shape[:2]
@@ -533,7 +560,8 @@ def light_corner_mask(image: np.ndarray) -> np.ndarray:
     excess = np.min(smooth - background, axis=2)
     light = cv2.cvtColor(smooth, cv2.COLOR_RGB2GRAY)
     core = (excess >= 18) & (light >= 170)
-    mask = _border_mask(working.astype(np.float32))
+    frames = [_frame_width(view, short) for view in _edge_views(working)]
+    mask = _border_mask(working.astype(np.float32), frames)
     edge = max(1, round(short * 0.006))
     reach = max(extent + 1, round(short * 0.4))
     for flip_y, flip_x in ((False, False), (False, True), (True, False), (True, True)):
@@ -584,5 +612,9 @@ def light_corner_mask(image: np.ndarray) -> np.ndarray:
     # the model's reference color. Scale this margin with the scan dimensions.
     radius = max(1, round(short * 0.005))
     margin = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
+    for target, frame in zip(_edge_views(mask), frames, strict=True):
+        target[:, :frame] = 0
     mask = cv2.dilate(mask, margin)
+    for target, frame in zip(_edge_views(mask), frames, strict=True):
+        target[:, :frame] = 0
     return cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST).astype(bool)

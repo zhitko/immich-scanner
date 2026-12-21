@@ -501,14 +501,24 @@
                     <input type="checkbox" [checked]="region.retouch_light_corners"
                       (change)="setRetouch('retouch_light_corners', $any($event.target).checked)"
                       [disabled]="busy() || retouchingRegion(region)" />
-                    Repair light corners
+                    Reconstruct damaged corners and edges (AI)
                   </label>
                   <app-help-tip>
-                    Fills light corner damage, locally widening bright edge strips, and thin scanner frames.
-                    Gently normalizes supported edge fading while retaining texture, before color
-                    correction. Requires LaMa. Review the preview for bright scenery and edge detail.
+                    Uses LaMa to fill missing paper and opaque bright strips. Review fine details.
                   </app-help-tip></div>
-                  @if (region.retouch_light_corners) {
+                  <label class="check">
+                    <input type="checkbox" [checked]="region.retouch_scanner_frame"
+                      (change)="setRetouch('retouch_scanner_frame', $any($event.target).checked)"
+                      [disabled]="busy() || retouchingRegion(region)" />
+                    Remove thin scanner frames
+                  </label>
+                  <label class="check">
+                    <input type="checkbox" [checked]="region.retouch_edge_fade"
+                      (change)="setRetouch('retouch_edge_fade', $any($event.target).checked)"
+                      [disabled]="busy() || retouchingRegion(region)" />
+                    Correct faded edges
+                  </label>
+                  @if (region.retouch_edge_fade) {
                     <app-edge-strength [value]="region.retouch_edge_strength"
                       [disabled]="busy() || retouchingRegion(region)"
                       (changed)="setEdgeStrength($event)" />

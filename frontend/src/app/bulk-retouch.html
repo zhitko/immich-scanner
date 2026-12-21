@@ -30,7 +30,7 @@
           />
           {{ stage.label }}
         </label>
-        @if (stage.key === 'light_corners' && choice().light_corners) {
+        @if (stage.key === 'edge_fade' && choice().edge_fade) {
           <app-edge-strength [value]="choice().edge_strength" (changed)="setEdgeStrength($event)" />
         }
       }

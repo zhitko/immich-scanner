@@ -8,7 +8,8 @@ from app.models import Region
 # "upscale and denoise" step, so that bit follows the upscale bit.
 _TOKEN = re.compile(
     r"u([01])(?:d([01]))?f([01])c([01])s([01])(?:b([01])t([01]))?"
-    r"(?:p([01])r([01])g([01])x([24]))?(?:m([01])e([01]))?(?:l(1)(?:a(50|125))?|l0)?$"
+    r"(?:p([01])r([01])g([01])x([24]))?(?:m([01])e([01]))?"
+    r"(?:(?:l(1)|k([01])([01])([01]))(?:a(50|125))?|l0)?$"
 )
 _RETOUCH_MARKER = "|retouch|"
 
@@ -28,6 +29,8 @@ class RetouchOptions:
     paper_mesh: bool = False
     paper_embossed: bool = False
     light_corners: bool = False
+    edge_fade: bool = False
+    scanner_frame: bool = False
     output_scale: int = 4
     edge_strength: int = 100
 
@@ -47,6 +50,8 @@ class RetouchOptions:
                 self.paper_mesh,
                 self.paper_embossed,
                 self.light_corners,
+                self.edge_fade,
+                self.scanner_frame,
             )
         )
 
@@ -66,8 +71,10 @@ def options_from_region(region: Region) -> RetouchOptions:
         paper_mesh=bool(region.retouch_paper_mesh),
         paper_embossed=bool(region.retouch_paper_embossed),
         light_corners=bool(region.retouch_light_corners),
+        edge_fade=bool(region.retouch_edge_fade),
+        scanner_frame=bool(region.retouch_scanner_frame),
         edge_strength=(region.retouch_edge_strength or 100)
-        if region.retouch_light_corners else 100,
+        if region.retouch_edge_fade else 100,
         output_scale=(region.retouch_output_scale or 4) if region.retouch_upscale else 4,
     )
 
@@ -85,8 +92,9 @@ def option_token(options: RetouchOptions) -> str:
         f"m{int(options.paper_mesh)}e{int(options.paper_embossed)}"
         if options.paper_mesh or options.paper_embossed else ""
     )
-    corners = "l1" if options.light_corners else ""
-    if corners and options.edge_strength != 100:
+    stages = (options.light_corners, options.edge_fade, options.scanner_frame)
+    corners = "k" + "".join(str(int(step)) for step in stages) if any(stages) else ""
+    if options.edge_fade and options.edge_strength != 100:
         corners += f"a{options.edge_strength}"
     return (
         f"u{int(options.upscale)}"
@@ -108,6 +116,10 @@ def options_from_token(token: str) -> RetouchOptions | None:
         return None
     upscale = match.group(1) == "1"
     denoise_bit = match.group(2)
+    combined = match.group(14) == "1"  # Legacy l1 ran all three edge stages.
+    fade = combined or match.group(16) == "1"
+    if match.group(18) and not fade:
+        return None
     return RetouchOptions(
         upscale=upscale,
         denoise=upscale if denoise_bit is None else denoise_bit == "1",
@@ -122,8 +134,10 @@ def options_from_token(token: str) -> RetouchOptions | None:
         output_scale=int(match.group(11) or 4),
         paper_mesh=match.group(12) == "1",
         paper_embossed=match.group(13) == "1",
-        light_corners=match.group(14) == "1",
-        edge_strength=int(match.group(15) or 100),
+        light_corners=combined or match.group(15) == "1",
+        edge_fade=fade,
+        scanner_frame=combined or match.group(17) == "1",
+        edge_strength=int(match.group(18) or 100),
     )
 
 
@@ -140,8 +154,8 @@ def geometry_signature(region: Region) -> str:
 
 def expected_retouch_signature(region: Region) -> str:
     revision = "|scratch-v5" if region.retouch_scratches else ""
-    if region.retouch_light_corners:
-        revision += "|corners-v4"
+    if region.retouch_light_corners or region.retouch_edge_fade or region.retouch_scanner_frame:
+        revision += "|corners-v5"
     if region.retouch_contrast:
         revision += "|contrast-v3"
     if region.retouch_color_balance:
@@ -216,7 +230,8 @@ def retouch_matches(region: Region) -> bool:
     # need regeneration even when the selected switches still match.
     if (region.retouch_scratches or region.retouch_contrast or region.retouch_color_balance
             or region.retouch_paper_mesh or region.retouch_paper_embossed
-            or region.retouch_light_corners):
+            or region.retouch_light_corners or region.retouch_edge_fade
+            or region.retouch_scanner_frame):
         return False
     # A derivative from before denoise was its own bit stays current when the
     # saved upscale bit still means both steps and the crop is unchanged.

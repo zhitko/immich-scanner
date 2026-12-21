@@ -35,6 +35,8 @@ describe('ArchiveApi', () => {
     retouch_paper_mesh: false,
     retouch_paper_embossed: false,
     retouch_light_corners: false,
+    retouch_edge_fade: false,
+    retouch_scanner_frame: false,
     retouch_output_scale: 4,
   };
 
@@ -131,6 +133,8 @@ describe('ArchiveApi', () => {
         paper_mesh: false,
         paper_embossed: false,
         light_corners: true,
+        edge_fade: false,
+        scanner_frame: true,
         output_scale: 2,
       })
       .subscribe((body) => expect(body.job_id).toBe('job-9'));
@@ -150,6 +154,8 @@ describe('ArchiveApi', () => {
       paper_mesh: false,
       paper_embossed: false,
       light_corners: true,
+      edge_fade: false,
+      scanner_frame: true,
       output_scale: 2,
     });
     request.flush({ job_id: 'job-9', region: {} });

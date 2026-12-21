@@ -39,6 +39,8 @@ class StatisticsOut(BaseModel):
     retouched_paper_mesh: int
     retouched_paper_embossed: int
     retouched_light_corners: int
+    retouched_edge_fade: int
+    retouched_scanner_frame: int
     first_scan_at: datetime | None
     latest_scan_at: datetime | None
     earliest_photo_at: datetime | None
@@ -85,6 +87,8 @@ class RegionOut(BaseModel):
     retouch_paper_mesh: bool
     retouch_paper_embossed: bool
     retouch_light_corners: bool
+    retouch_edge_fade: bool
+    retouch_scanner_frame: bool
     retouch_edge_strength: Literal[50, 100, 125]
     retouch_output_scale: Literal[2, 4]
     upload_source: Literal["crop", "retouch"]
@@ -194,6 +198,8 @@ class RegionPatch(BaseModel):
     retouch_paper_mesh: bool | None = None
     retouch_paper_embossed: bool | None = None
     retouch_light_corners: bool | None = None
+    retouch_edge_fade: bool | None = None
+    retouch_scanner_frame: bool | None = None
     retouch_edge_strength: Literal[50, 100, 125] | None = None
     retouch_output_scale: Literal[2, 4] | None = None
     upload_source: Literal["crop", "retouch"] | None = None
@@ -239,6 +245,8 @@ class RetouchRequest(BaseModel):
     paper_mesh: bool = False
     paper_embossed: bool = False
     light_corners: bool = False
+    edge_fade: bool = False
+    scanner_frame: bool = False
     edge_strength: Literal[50, 100, 125] = 100
     output_scale: Literal[2, 4] = 4
 
@@ -262,6 +270,8 @@ class RetouchRequest(BaseModel):
                 self.paper_mesh,
                 self.paper_embossed,
                 self.light_corners,
+                self.edge_fade,
+                self.scanner_frame,
             )
         ):
             raise ValueError("Choose at least one retouch stage.")
@@ -380,6 +390,8 @@ class SettingsOut(BaseModel):
     retouch_paper_mesh: bool
     retouch_paper_embossed: bool
     retouch_light_corners: bool
+    retouch_edge_fade: bool
+    retouch_scanner_frame: bool
     retouch_edge_strength: Literal[50, 100, 125]
     retouch_output_scale: Literal[2, 4]
 
@@ -411,6 +423,8 @@ class SettingsUpdate(BaseModel):
     retouch_paper_mesh: bool = False
     retouch_paper_embossed: bool = False
     retouch_light_corners: bool = False
+    retouch_edge_fade: bool = False
+    retouch_scanner_frame: bool = False
     retouch_edge_strength: Literal[50, 100, 125] = 100
     retouch_output_scale: Literal[2, 4] = 4
 

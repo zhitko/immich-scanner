@@ -91,6 +91,8 @@ def _archive(body: SettingsUpdate) -> ArchiveSettings:
         retouch_paper_mesh=body.retouch_paper_mesh,
         retouch_paper_embossed=body.retouch_paper_embossed,
         retouch_light_corners=body.retouch_light_corners,
+        retouch_edge_fade=body.retouch_edge_fade,
+        retouch_scanner_frame=body.retouch_scanner_frame,
         retouch_edge_strength=body.retouch_edge_strength,
         retouch_output_scale=body.retouch_output_scale,
     )
@@ -123,6 +125,8 @@ def _out(settings: ArchiveSettings) -> SettingsOut:
         retouch_paper_mesh=settings.retouch_paper_mesh,
         retouch_paper_embossed=settings.retouch_paper_embossed,
         retouch_light_corners=settings.retouch_light_corners,
+        retouch_edge_fade=settings.retouch_edge_fade,
+        retouch_scanner_frame=settings.retouch_scanner_frame,
         retouch_edge_strength=settings.retouch_edge_strength,
         retouch_output_scale=settings.retouch_output_scale,
     )

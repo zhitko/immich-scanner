@@ -43,6 +43,8 @@ export class BulkRetouchPage {
     paper_mesh: false,
     paper_embossed: false,
     light_corners: false,
+    edge_fade: false,
+    scanner_frame: false,
     output_scale: 4,
   });
   readonly stages: {
@@ -55,7 +57,9 @@ export class BulkRetouchPage {
     { key: 'gentle_denoise', label: 'Gentle denoise (native resolution)' },
     { key: 'deblur', label: 'Deblur mild softness' },
     { key: 'scratches', label: 'Fill scratches' },
-    { key: 'light_corners', label: 'Repair light corners' },
+    { key: 'light_corners', label: 'Reconstruct damaged corners and edges (AI)' },
+    { key: 'scanner_frame', label: 'Remove thin scanner frames' },
+    { key: 'edge_fade', label: 'Correct faded edges' },
     { key: 'color_balance', label: 'Correct color cast' },
     { key: 'contrast', label: 'Restore contrast' },
     { key: 'colorize', label: 'Colorize' },

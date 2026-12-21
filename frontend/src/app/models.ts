@@ -32,6 +32,8 @@ export interface Statistics {
   retouched_paper_mesh: number;
   retouched_paper_embossed: number;
   retouched_light_corners: number;
+  retouched_edge_fade: number;
+  retouched_scanner_frame: number;
   first_scan_at: string | null;
   latest_scan_at: string | null;
   earliest_photo_at: string | null;
@@ -78,6 +80,8 @@ export interface Region {
   retouch_paper_mesh: boolean;
   retouch_paper_embossed: boolean;
   retouch_light_corners: boolean;
+  retouch_edge_fade: boolean;
+  retouch_scanner_frame: boolean;
   retouch_edge_strength?: EdgeStrength;
   retouch_output_scale: 2 | 4;
   upload_source: 'crop' | 'retouch';
@@ -203,6 +207,8 @@ export interface Settings {
   retouch_paper_mesh: boolean;
   retouch_paper_embossed: boolean;
   retouch_light_corners: boolean;
+  retouch_edge_fade: boolean;
+  retouch_scanner_frame: boolean;
   retouch_edge_strength?: EdgeStrength;
   retouch_output_scale: 2 | 4;
 }
@@ -282,6 +288,8 @@ export interface RetouchChoice {
   paper_mesh: boolean;
   paper_embossed: boolean;
   light_corners: boolean;
+  edge_fade: boolean;
+  scanner_frame: boolean;
   edge_strength?: EdgeStrength;
   output_scale: 2 | 4;
 }
@@ -319,6 +327,8 @@ export interface RetouchPatch {
   retouch_paper_mesh?: boolean;
   retouch_paper_embossed?: boolean;
   retouch_light_corners?: boolean;
+  retouch_edge_fade?: boolean;
+  retouch_scanner_frame?: boolean;
   retouch_edge_strength?: EdgeStrength;
   retouch_output_scale?: 2 | 4;
   upload_source?: 'crop' | 'retouch';

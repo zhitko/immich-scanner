@@ -107,6 +107,8 @@ def test_statistics_counts_photos_without_multiplying_scans(client, app_bundle) 
         "retouched_paper_mesh": 0,
         "retouched_paper_embossed": 0,
         "retouched_light_corners": 0,
+        "retouched_edge_fade": 0,
+        "retouched_scanner_frame": 0,
         "first_scan_at": "2025-01-01T00:00:00Z",
         "latest_scan_at": "2026-11-01T00:00:00Z",
         "earliest_photo_at": "1999-06-12T00:00:00Z",
@@ -210,6 +212,8 @@ def test_statistics_retouch_counts_completed_results_not_selected_options(
         "retouched_paper_mesh": 0,
         "retouched_paper_embossed": 0,
         "retouched_light_corners": 0,
+        "retouched_edge_fade": 0,
+        "retouched_scanner_frame": 0,
     }
     assert client.delete("/api/scans/retouched").status_code == 204
     assert client.get("/api/statistics").json()["retouched"] == 0

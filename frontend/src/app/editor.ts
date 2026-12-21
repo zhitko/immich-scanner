@@ -455,6 +455,8 @@ export class EditorPage {
       region.retouch_gentle_denoise ||
       region.retouch_paper_mesh ||
       region.retouch_light_corners ||
+      region.retouch_edge_fade ||
+      region.retouch_scanner_frame ||
       region.retouch_paper_embossed
     );
   }
@@ -515,6 +517,8 @@ export class EditorPage {
       | 'retouch_gentle_denoise'
       | 'retouch_paper_mesh'
       | 'retouch_light_corners'
+      | 'retouch_edge_fade'
+      | 'retouch_scanner_frame'
       | 'retouch_paper_embossed',
     checked: boolean,
   ): void {
@@ -578,6 +582,8 @@ export class EditorPage {
         paper_mesh: region.retouch_paper_mesh,
         paper_embossed: region.retouch_paper_embossed,
         light_corners: region.retouch_light_corners,
+        edge_fade: region.retouch_edge_fade,
+        scanner_frame: region.retouch_scanner_frame,
         edge_strength: region.retouch_edge_strength,
         output_scale: region.retouch_output_scale,
       }),

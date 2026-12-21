@@ -118,6 +118,8 @@ export class SettingsPage {
       | 'retouch_gentle_denoise'
       | 'retouch_paper_mesh'
       | 'retouch_light_corners'
+      | 'retouch_edge_fade'
+      | 'retouch_scanner_frame'
       | 'retouch_paper_embossed',
     checked: boolean,
   ): void {

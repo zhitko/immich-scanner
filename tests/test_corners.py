@@ -11,6 +11,7 @@ from app.retouch.corners import (
     corner_context,
     light_corner_mask,
     normalize_edge_fade,
+    remove_scanner_frame,
 )
 from app.retouch.engine import MissingWeights, OnnxRetoucher
 from app.retouch.options import RetouchOptions, option_token, options_from_token
@@ -95,7 +96,7 @@ def test_corner_fill_preserves_unmasked_pixels_and_reports_progress(tmp_path, mo
     np.testing.assert_allclose(result[:4, :4], 125, atol=0.001)
     np.testing.assert_array_equal(result[50:, 50:], image[50:, 50:])
     assert stages == [
-        "Detecting light corner damage", "Repairing light corners", "Normalizing faded edges"
+        "Detecting light corner damage", "Repairing light corners"
     ]
     assert progress == sorted(set(progress)) and progress[-1] == 99
     assert progress[0] < 99
@@ -143,8 +144,10 @@ def test_clean_photo_does_not_load_inpainting_session(tmp_path, monkeypatch):
 
 def test_corner_options_round_trip_and_preserve_old_tokens():
     for options in (RetouchOptions(light_corners=True),
-                    RetouchOptions(light_corners=True, edge_strength=50),
-                    RetouchOptions(light_corners=True, edge_strength=125, paper_mesh=True),
+                    RetouchOptions(edge_fade=True, edge_strength=50),
+                    RetouchOptions(scanner_frame=True),
+                    RetouchOptions(light_corners=True, scanner_frame=True, edge_fade=True,
+                                   edge_strength=125, paper_mesh=True),
                     RetouchOptions(light_corners=True, paper_mesh=True, dust=True)):
         assert options.any_selected()
         assert options_from_token(option_token(options)) == options
@@ -153,13 +156,16 @@ def test_corner_options_round_trip_and_preserve_old_tokens():
     assert option_token(old) == "u0d0f0c0s0b0t0"
     assert option_token(RetouchOptions(edge_strength=50)) == option_token(old)
     assert options_from_token(option_token(old) + "l1a200") is None
+    assert options_from_token(option_token(old) + "l1a50") == RetouchOptions(
+        light_corners=True, scanner_frame=True, edge_fade=True, edge_strength=50,
+    )
 
 
 def test_corner_defaults_job_and_stale_result(client, app_bundle):
     app, services = app_bundle
     services.retoucher = MarkRetoucher()
     saved = client.put("/api/settings", json={
-        "retouch_light_corners": True, "retouch_edge_strength": 50,
+        "retouch_light_corners": True, "retouch_edge_fade": True, "retouch_edge_strength": 50,
     })
     assert saved.status_code == 200 and saved.json()["retouch_light_corners"]
     scan_id = _import_bed(services, encode_png(make_bed()))
@@ -168,13 +174,13 @@ def test_corner_defaults_job_and_stale_result(client, app_bundle):
     assert region["retouch_light_corners"]
     assert region["retouch_edge_strength"] == 50
     url = f'/api/scans/{scan_id}/regions/{region["id"]}'
-    choice = {"light_corners": True, "edge_strength": 125}
+    choice = {"light_corners": True, "edge_fade": True, "edge_strength": 125}
     assert client.post(url + "/retouch", json=choice).status_code == 202
     app.state.worker.process_available()
     ready = client.get(f"/api/scans/{scan_id}").json()["regions"][0]
     assert ready["retouch_ready"]
-    assert "|corners-v4|" in ready["retouch_signature"]
-    assert ready["retouch_signature"].endswith("l1a125")
+    assert "|corners-v5|" in ready["retouch_signature"]
+    assert ready["retouch_signature"].endswith("k110a125")
     assert client.patch(url, json={"retouch_edge_strength": 200}).status_code == 422
     changed = client.patch(url, json={"retouch_edge_strength": 50})
     assert changed.json()["retouch_status"] == "stale"
@@ -196,13 +202,16 @@ def test_bulk_corner_repair_checks_lama(client, app_bundle):
 
 
 @pytest.mark.parametrize("rotation", range(4))
-def test_edge_mask_covers_scanner_frame_and_long_bright_strip(rotation):
+def test_frame_and_long_bright_strip_are_separate(rotation):
     image = np.full((400, 600, 3), 120, np.uint8)
     image[:, :3] = 20
     image[200:, 3:9] = 230
     mask = np.rot90(light_corner_mask(np.rot90(image, rotation)), -rotation)
-    assert mask[:, :3].all()
-    assert mask[220:390, :9].all()
+    assert not mask[:, :3].any()
+    assert mask[220:390, 3:9].all()
+    cleaned = np.rot90(remove_scanner_frame(np.rot90(image, rotation)), -rotation)
+    np.testing.assert_array_equal(cleaned[:190, :3], 120)
+    np.testing.assert_array_equal(cleaned[:, 3:], image[:, 3:])
     assert not mask[:, 20:].any()
 
 
@@ -240,7 +249,7 @@ def test_previous_corner_revision_is_stale():
                     angle_deg=0, quarter_turns=0, retouch_light_corners=True,
                     retouch_path="retouch/example.png")
     signature = expected_retouch_signature(region)
-    region.retouch_signature = signature.replace("corners-v4", "corners-v3")
+    region.retouch_signature = signature.replace("corners-v5", "corners-v4")
     assert not retouch_matches(region)
     region.retouch_signature = signature
     assert retouch_matches(region)
@@ -394,9 +403,57 @@ def test_neutral_edge_fade_strength_preserves_texture_and_interior():
 def test_frame_with_pale_outer_lip_and_dark_inner_line():
     image = np.full((400, 600, 3), 170, np.uint8)
     image[:, :4] = np.array([180, 110, 80, 135])[None, :, None]
-    mask = light_corner_mask(image)
-    assert mask[:, :4].all()
-    assert not mask[:, 12:].any()
+    np.testing.assert_array_equal(remove_scanner_frame(image), 170)
+    assert not light_corner_mask(image).any()
+
+
+@pytest.mark.parametrize("tone", [20, 245])
+@pytest.mark.parametrize("rotation", range(4))
+def test_frame_only_reflects_texture_without_model_or_tone_change(tmp_path, tone, rotation):
+    image = np.full((400, 600, 3), 120.25, np.float32)
+    image[:, :3] = tone
+    image[:, 3:6] += np.arange(3)[None, :, None]
+    image = np.rot90(image, rotation)
+    stages, progress = [], []
+    result = OnnxRetoucher(tmp_path).apply(
+        image, RetouchOptions(scanner_frame=True), progress.append, stages.append
+    )
+    assert stages == ["Removing scanner frames"] and progress[-1] == 99
+    assert not light_corner_mask(image).any()
+    restored = np.rot90(result, -rotation)
+    np.testing.assert_array_equal(restored[:, 3:], np.rot90(image, -rotation)[:, 3:])
+    np.testing.assert_array_equal(restored[:, :3], restored[:, 5:2:-1])
+
+
+def test_fade_only_needs_no_weights_and_does_not_fill_corner(tmp_path):
+    image = damaged_photo().astype(np.float32)
+    image += (35 * np.exp(-np.arange(400)[::-1] / 16))[:, None, None]
+    stages = []
+    result = OnnxRetoucher(tmp_path).apply(
+        image, RetouchOptions(edge_fade=True), on_stage=stages.append
+    )
+    assert stages == ["Normalizing faded edges"]
+    assert result[-1].mean() < image[-1].mean() - 15
+    np.testing.assert_array_equal(result[:4, :4], image[:4, :4])
+
+
+def test_widening_paper_damage_is_not_a_white_scanner_frame():
+    image = np.full((400, 600, 3), 120, np.uint8)
+    image[:, :3] = 230
+    image[-70:, :20] = 230
+    np.testing.assert_array_equal(remove_scanner_frame(image), image)
+    assert light_corner_mask(image)[-20:, :15].all()
+
+
+@pytest.mark.parametrize("stage", ["edge_fade", "scanner_frame"])
+def test_bulk_non_neural_edge_stage_without_lama(client, app_bundle, stage):
+    app, services = app_bundle
+    scan_id = _import_bed(services, encode_png(make_bed()))
+    app.state.worker.process_available()
+    response = client.post("/api/retouch/bulk", json={"choice": {stage: True}})
+    assert response.status_code == 202 and response.json()["queued"] == 3
+    for region in client.get(f"/api/scans/{scan_id}").json()["regions"]:
+        assert region[f"retouch_{stage}"] and not region["retouch_light_corners"]
 
 
 @pytest.mark.parametrize("bad", [(0, 0, 0), (255, 255, 255), (190, 85, 115)])

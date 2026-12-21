@@ -18,6 +18,8 @@ PROCESSING_FLAGS = (
     "retouch_paper_mesh",
     "retouch_paper_embossed",
     "retouch_light_corners",
+    "retouch_edge_fade",
+    "retouch_scanner_frame",
 )
 
 
