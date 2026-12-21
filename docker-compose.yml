@@ -9,8 +9,7 @@
 #
 #   docker compose --profile mock up --build
 #
-# USB: the container is privileged and receives /dev/bus/usb so SANE's genesys
-# backend can open the Canon LiDE 700F. See the README for udev rules.
+# USB: the container is privileged and receives /dev/bus/usb for SANE.
 services:
   scanner:
     build: .
@@ -25,6 +24,7 @@ services:
       STATIC_DIR: /app/static
     volumes:
       - ./data:/data
+      - ./sane/dll.conf:/etc/sane.d/dll.conf:ro
     privileged: true
     devices:
       - "/dev/bus/usb:/dev/bus/usb"

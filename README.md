@@ -43,9 +43,11 @@ The mock speaks the small part of the Immich API this project uses (version, alb
 
 ## USB scanner
 
-The expected device is a Canon CanoScan LiDE 700F (`04a9:1907`), driven by SANE's genesys backend through `scanimage`. The image installs `sane-utils` and `libsane1`. The compose file starts the container privileged and bind-mounts `/dev/bus/usb`, and the process runs as root so it can open the device node.
+Compose limits SANE discovery to `pixma` (Canon CanoScan LiDE 400, `04a9:1912`) and `genesys` (LiDE 700F, `04a9:1907`). Probing every installed backend can exceed the app's 15-second discovery timeout. For another scanner, add its backend to `sane/dll.conf` and recreate the scanner container. The container runs privileged as root with access to `/dev/bus/usb`.
 
-On the host, a udev rule keeps the node usable after replug:
+To check discovery with the same configuration as the app, run `docker compose exec scanner scanimage -L`. The host's `scanimage -L` uses its own backend list.
+
+On the host, a udev rule keeps the node usable after replug (replace `1907` with `1912` for the LiDE 400):
 
 ```
 # /etc/udev/rules.d/49-canoscan-lide-700f.rules
