@@ -59,6 +59,14 @@ def test_automatic_red_fade_restores_neutrals_without_cyan_overshoot() -> None:
     np.testing.assert_allclose(correct_color_cast(image), result)
 
 
+def test_consistent_red_offset_does_not_return_after_contrast() -> None:
+    ramp = np.tile(np.linspace(0, 1, 384, dtype=np.float32), (256, 1))
+    image = np.stack((135 + 90 * ramp, 82 + 90 * ramp, 83 + 90 * ramp), axis=2)
+    result = restore_contrast(correct_color_cast(image))
+    assert np.ptp(np.median(result, axis=(0, 1))) < 5
+    assert np.ptp(result[:, :, 0]) > 150
+
+
 def test_red_fade_reference_ignores_border_and_isolated_damage() -> None:
     image = _red_faded_ramp()
     clean = _restore_red_fade(image, image)

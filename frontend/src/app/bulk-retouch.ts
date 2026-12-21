@@ -4,12 +4,15 @@ import { RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
 
 import { ArchiveApi, httpError } from './api';
+import { EdgeStrengthControl } from './edge-strength';
 import { HelpTip } from './help-tip';
-import { BulkRetouchSummary, RetouchChoice } from './models';
+import { BulkRetouchSummary, EdgeStrength, RetouchChoice } from './models';
+
+type Stage = Exclude<keyof RetouchChoice, 'output_scale' | 'upscale' | 'edge_strength'>;
 
 @Component({
   selector: 'app-bulk-retouch',
-  imports: [RouterLink, HelpTip],
+  imports: [RouterLink, HelpTip, EdgeStrengthControl],
   templateUrl: './bulk-retouch.html',
   styleUrl: './bulk-retouch.css',
 })
@@ -43,7 +46,7 @@ export class BulkRetouchPage {
     output_scale: 4,
   });
   readonly stages: {
-    key: Exclude<keyof RetouchChoice, 'output_scale' | 'upscale'>;
+    key: Stage;
     label: string;
   }[] = [
     { key: 'dust', label: 'Remove dust and small spots' },
@@ -92,7 +95,11 @@ export class BulkRetouchPage {
     this.refresh();
   }
 
-  setStage(key: Exclude<keyof RetouchChoice, 'output_scale' | 'upscale'>, enabled: boolean): void {
+  setEdgeStrength(value: EdgeStrength): void {
+    this.choice.update((choice) => ({ ...choice, edge_strength: value }));
+  }
+
+  setStage(key: Stage, enabled: boolean): void {
     this.choice.update((choice) => ({ ...choice, [key]: enabled }));
   }
 

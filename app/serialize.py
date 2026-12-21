@@ -65,6 +65,7 @@ def region_out(region: Region) -> RegionOut:
         retouch_paper_mesh=bool(region.retouch_paper_mesh),
         retouch_paper_embossed=bool(region.retouch_paper_embossed),
         retouch_light_corners=bool(region.retouch_light_corners),
+        retouch_edge_strength=region.retouch_edge_strength or 100,
         retouch_output_scale=region.retouch_output_scale or 4,
         upload_source=region.upload_source or "crop",
         retouch_status=status,

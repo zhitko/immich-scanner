@@ -246,6 +246,10 @@
           Gently normalizes supported edge fading before color correction.
           Review the preview for bright scenery and edge detail.
         </app-help-tip></div>
+        @if (settings.retouch_light_corners) {
+          <app-edge-strength [value]="settings.retouch_edge_strength"
+            (changed)="update('retouch_edge_strength', $event)" />
+        }
         <label class="check">
           <input
             type="checkbox"

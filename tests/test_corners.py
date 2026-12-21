@@ -143,29 +143,42 @@ def test_clean_photo_does_not_load_inpainting_session(tmp_path, monkeypatch):
 
 def test_corner_options_round_trip_and_preserve_old_tokens():
     for options in (RetouchOptions(light_corners=True),
+                    RetouchOptions(light_corners=True, edge_strength=50),
+                    RetouchOptions(light_corners=True, edge_strength=125, paper_mesh=True),
                     RetouchOptions(light_corners=True, paper_mesh=True, dust=True)):
         assert options.any_selected()
         assert options_from_token(option_token(options)) == options
     old = options_from_token("u0d0f0c0s0b0t0")
     assert old is not None and not old.light_corners
     assert option_token(old) == "u0d0f0c0s0b0t0"
+    assert option_token(RetouchOptions(edge_strength=50)) == option_token(old)
+    assert options_from_token(option_token(old) + "l1a200") is None
 
 
 def test_corner_defaults_job_and_stale_result(client, app_bundle):
     app, services = app_bundle
     services.retoucher = MarkRetoucher()
-    saved = client.put("/api/settings", json={"retouch_light_corners": True})
+    saved = client.put("/api/settings", json={
+        "retouch_light_corners": True, "retouch_edge_strength": 50,
+    })
     assert saved.status_code == 200 and saved.json()["retouch_light_corners"]
     scan_id = _import_bed(services, encode_png(make_bed()))
     app.state.worker.process_available()
     region = client.get(f"/api/scans/{scan_id}").json()["regions"][0]
     assert region["retouch_light_corners"]
+    assert region["retouch_edge_strength"] == 50
     url = f'/api/scans/{scan_id}/regions/{region["id"]}'
-    assert client.post(url + "/retouch", json={"light_corners": True}).status_code == 202
+    choice = {"light_corners": True, "edge_strength": 125}
+    assert client.post(url + "/retouch", json=choice).status_code == 202
     app.state.worker.process_available()
     ready = client.get(f"/api/scans/{scan_id}").json()["regions"][0]
     assert ready["retouch_ready"]
-    assert "|corners-v3|" in ready["retouch_signature"]
+    assert "|corners-v4|" in ready["retouch_signature"]
+    assert ready["retouch_signature"].endswith("l1a125")
+    assert client.patch(url, json={"retouch_edge_strength": 200}).status_code == 422
+    changed = client.patch(url, json={"retouch_edge_strength": 50})
+    assert changed.json()["retouch_status"] == "stale"
+    assert client.patch(url, json={"retouch_edge_strength": 125}).json()["retouch_ready"]
     changed = client.patch(url, json={"retouch_light_corners": False})
     assert changed.json()["retouch_status"] == "stale"
     assert client.get("/api/statistics").json()["retouched_light_corners"] == 1
@@ -227,7 +240,7 @@ def test_previous_corner_revision_is_stale():
                     angle_deg=0, quarter_turns=0, retouch_light_corners=True,
                     retouch_path="retouch/example.png")
     signature = expected_retouch_signature(region)
-    region.retouch_signature = signature.replace("corners-v3", "corners-v2")
+    region.retouch_signature = signature.replace("corners-v4", "corners-v3")
     assert not retouch_matches(region)
     region.retouch_signature = signature
     assert retouch_matches(region)
@@ -327,3 +340,73 @@ def test_pale_strip_bridges_only_bounded_gaps_between_confirmed_segments():
     mask = light_corner_mask(image)
     assert mask[70:220, :6].all()
     assert not mask[320:, :6].any()
+
+
+@pytest.mark.parametrize("rotation", range(4))
+def test_textured_bright_arcade_and_steps_are_not_repainted(rotation):
+    image = np.full((400, 600, 3), 120, np.uint8)
+    image[:24] = 198
+    for x in range(12, 600, 28):
+        cv2.circle(image, (x, 20), 9, (140, 140, 140), -1)
+    image[-14:] = 183
+    image[-19:-14] = 96
+    mask = np.rot90(light_corner_mask(np.rot90(image, rotation)), -rotation)
+    assert not mask.any()
+
+
+@pytest.mark.parametrize("offset", [0, 22])
+def test_color_leak_is_reduced_without_inpainting_or_losing_texture(offset):
+    y, x = np.indices((400, 600))
+    clean = np.array([155, 130, 128]) + (3 * np.sin(y / 3))[..., None]
+    leak = np.exp(-((x - offset) / 18) ** 2)[..., None] * [40, 22, 25]
+    image = (clean + leak).astype(np.float32)
+    assert not light_corner_mask(image).any()
+    result = normalize_edge_fade(image)
+    assert np.mean(np.abs(result[:, offset] - clean[:, offset])) < 14
+    np.testing.assert_allclose(np.diff(result[90:240, offset, 0]),
+                               np.diff(clean[90:240, offset, 0]), atol=.15)
+    np.testing.assert_array_equal(result[:, 200:400], image[:, 200:400])
+
+
+def test_dark_print_with_soft_bright_band_keeps_detail():
+    y, x = np.indices((400, 600))
+    gray = 46 + 5 * np.sin(x / 4) + 110 * np.exp(-(y / 21) ** 2)
+    image = np.repeat(gray[..., None], 3, axis=2).astype(np.float32)
+    result = normalize_edge_fade(image)
+    assert not light_corner_mask(image).any()
+    assert np.mean(image[0] - result[0]) > 25
+    np.testing.assert_allclose(np.diff(result[0, :, 0]), np.diff(image[0, :, 0]), atol=.1)
+
+
+def test_neutral_edge_fade_strength_preserves_texture_and_interior():
+    y, x = np.indices((400, 600))
+    gray = 125 + 3 * np.sin(x / 4) + 46 * np.exp(-(y / 19) ** 2)
+    image = np.repeat(gray[..., None], 3, axis=2).astype(np.float32)
+    assert not light_corner_mask(image).any()
+    soft, normal, strong = [normalize_edge_fade(image, s) for s in (50, 100, 125)]
+    assert np.mean(image[0] - normal[0]) > 37
+    np.testing.assert_allclose(image - soft, (image - normal) / 2, atol=.001)
+    np.testing.assert_allclose(image - strong, (image - normal) * 1.25, atol=.001)
+    np.testing.assert_allclose(np.diff(normal[0, :, 0]), np.diff(image[0, :, 0]), atol=.1)
+    np.testing.assert_array_equal(strong[150:250], image[150:250])
+
+
+def test_frame_with_pale_outer_lip_and_dark_inner_line():
+    image = np.full((400, 600, 3), 170, np.uint8)
+    image[:, :4] = np.array([180, 110, 80, 135])[None, :, None]
+    mask = light_corner_mask(image)
+    assert mask[:, :4].all()
+    assert not mask[:, 12:].any()
+
+
+@pytest.mark.parametrize("bad", [(0, 0, 0), (255, 255, 255), (190, 85, 115)])
+def test_reject_bad_fill_without_discarding_other_corner(bad):
+    image = np.full((400, 600, 3), 128, np.float32)
+    mask = np.zeros(image.shape[:2], bool)
+    mask[:20, :20] = mask[-20:, -20:] = True
+    image[mask] = 235
+    filled = np.full_like(image, 128)
+    filled[:10, :10] = bad
+    result = blend_corner_fill(image, filled, mask)
+    np.testing.assert_array_equal(result[:50, :50], image[:50, :50])
+    np.testing.assert_array_equal(result[-20:, -20:], 128)

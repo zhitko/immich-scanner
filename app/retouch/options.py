@@ -8,7 +8,7 @@ from app.models import Region
 # "upscale and denoise" step, so that bit follows the upscale bit.
 _TOKEN = re.compile(
     r"u([01])(?:d([01]))?f([01])c([01])s([01])(?:b([01])t([01]))?"
-    r"(?:p([01])r([01])g([01])x([24]))?(?:m([01])e([01]))?(?:l([01]))?$"
+    r"(?:p([01])r([01])g([01])x([24]))?(?:m([01])e([01]))?(?:l(1)(?:a(50|125))?|l0)?$"
 )
 _RETOUCH_MARKER = "|retouch|"
 
@@ -29,6 +29,7 @@ class RetouchOptions:
     paper_embossed: bool = False
     light_corners: bool = False
     output_scale: int = 4
+    edge_strength: int = 100
 
     def any_selected(self) -> bool:
         return any(
@@ -65,6 +66,8 @@ def options_from_region(region: Region) -> RetouchOptions:
         paper_mesh=bool(region.retouch_paper_mesh),
         paper_embossed=bool(region.retouch_paper_embossed),
         light_corners=bool(region.retouch_light_corners),
+        edge_strength=(region.retouch_edge_strength or 100)
+        if region.retouch_light_corners else 100,
         output_scale=(region.retouch_output_scale or 4) if region.retouch_upscale else 4,
     )
 
@@ -82,6 +85,9 @@ def option_token(options: RetouchOptions) -> str:
         f"m{int(options.paper_mesh)}e{int(options.paper_embossed)}"
         if options.paper_mesh or options.paper_embossed else ""
     )
+    corners = "l1" if options.light_corners else ""
+    if corners and options.edge_strength != 100:
+        corners += f"a{options.edge_strength}"
     return (
         f"u{int(options.upscale)}"
         f"d{int(options.denoise)}"
@@ -92,7 +98,7 @@ def option_token(options: RetouchOptions) -> str:
         f"t{int(options.contrast)}"
         f"{extra}"
         f"{paper}"
-        f"{'l1' if options.light_corners else ''}"
+        f"{corners}"
     )
 
 
@@ -117,6 +123,7 @@ def options_from_token(token: str) -> RetouchOptions | None:
         paper_mesh=match.group(12) == "1",
         paper_embossed=match.group(13) == "1",
         light_corners=match.group(14) == "1",
+        edge_strength=int(match.group(15) or 100),
     )
 
 
@@ -134,11 +141,11 @@ def geometry_signature(region: Region) -> str:
 def expected_retouch_signature(region: Region) -> str:
     revision = "|scratch-v5" if region.retouch_scratches else ""
     if region.retouch_light_corners:
-        revision += "|corners-v3"
+        revision += "|corners-v4"
     if region.retouch_contrast:
         revision += "|contrast-v3"
     if region.retouch_color_balance:
-        revision += "|color-v3"
+        revision += "|color-v4"
     if region.retouch_paper_mesh or region.retouch_paper_embossed:
         revision += "|paper-v1"
     return f"{geometry_signature(region)}{revision}|{option_token(options_from_region(region))}"

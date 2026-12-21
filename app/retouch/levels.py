@@ -117,11 +117,18 @@ def _restore_red_fade(image: np.ndarray, sample: np.ndarray) -> np.ndarray | Non
     # correction. Constant offsets outside the references avoid extrapolation
     # gains in deep shadows or highlights. Curves remain monotonic.
     strength = 0.98 * confidence
+    # When every tone has the same strong cast, leaving a fraction of the
+    # common offset makes contrast expansion turn neutral shadows burgundy.
+    # Keep the confidence limit for tone-dependent differences.
+    common = np.zeros(3)
+    if dominance >= 40 and np.min(red) > 30 and disagreement < 4:
+        common = np.median(target[:, None] - anchors, axis=0)
     result = np.empty_like(image)
     for channel in range(3):
         knots = np.r_[0, anchors[:, channel], 255]
-        offsets = np.clip(target - anchors[:, channel], -60, 60)
-        offsets = np.r_[offsets[0], offsets, offsets[-1]] * strength
+        offsets = (target - anchors[:, channel]) * strength + common[channel] * (.98 - strength)
+        offsets = np.clip(offsets, -60, 60)
+        offsets = np.r_[offsets[0], offsets, offsets[-1]]
         for start in range(0, image.shape[0], 128):
             rows = slice(start, start + 128)
             pixels = image[rows, :, channel]

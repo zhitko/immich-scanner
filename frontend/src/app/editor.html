@@ -508,6 +508,11 @@
                     Gently normalizes supported edge fading while retaining texture, before color
                     correction. Requires LaMa. Review the preview for bright scenery and edge detail.
                   </app-help-tip></div>
+                  @if (region.retouch_light_corners) {
+                    <app-edge-strength [value]="region.retouch_edge_strength"
+                      [disabled]="busy() || retouchingRegion(region)"
+                      (changed)="setEdgeStrength($event)" />
+                  }
                   <label class="check">
                     <input
                       type="checkbox"

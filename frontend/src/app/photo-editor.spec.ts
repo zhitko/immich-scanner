@@ -129,6 +129,13 @@ describe('Photo editor', () => {
     const editor = harness.routeDebugElement!.componentInstance as EditorPage;
     expect(editor.retouchChosen(updated)).toBe(true);
     expect(checkbox.checked).toBe(true);
+    const strength = element.querySelector('app-edge-strength select') as HTMLSelectElement;
+    expect(strength.value).toBe('100');
+    strength.value = '50';
+    strength.dispatchEvent(new Event('change'));
+    const patch = http.expectOne('/api/scans/scan-1/regions/photo-2');
+    expect(patch.request.body).toEqual({ retouch_edge_strength: 50 });
+    patch.flush({ ...updated, retouch_edge_strength: 50 });
   });
 
   it('enables reupload for an already uploaded photo without local changes', async () => {

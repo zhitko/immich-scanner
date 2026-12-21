@@ -30,6 +30,9 @@
           />
           {{ stage.label }}
         </label>
+        @if (stage.key === 'light_corners' && choice().light_corners) {
+          <app-edge-strength [value]="choice().edge_strength" (changed)="setEdgeStrength($event)" />
+        }
       }
       <div class="field">
         <label for="bulk-output-size">Output size</label>

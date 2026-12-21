@@ -15,6 +15,7 @@ import { EMPTY, Observable, finalize, forkJoin, map, of, switchMap, tap } from '
 
 import { ArchiveApi, httpError } from './api';
 import { DateMask } from './date-mask';
+import { EdgeStrengthControl } from './edge-strength';
 import { HelpTip } from './help-tip';
 import {
   Corner,
@@ -35,7 +36,7 @@ import {
   snapAngle,
   TOUCH_TOLERANCE_PX,
 } from './geometry';
-import { Album, PhotoFilter, Region, RegionMetadata, RetouchModel, ScanDetail } from './models';
+import { Album, EdgeStrength, PhotoFilter, Region, RegionMetadata, RetouchModel, ScanDetail } from './models';
 import {
   chosenVersion,
   displayedAspect,
@@ -89,7 +90,7 @@ const DEFAULT_STROKE = '#f5f1e8';
 
 @Component({
   selector: 'app-editor',
-  imports: [RouterLink, DateMask, HelpTip],
+  imports: [RouterLink, DateMask, HelpTip, EdgeStrengthControl],
   templateUrl: './editor.html',
   host: {
     '(document:keydown)': 'onKey($event)',
@@ -527,6 +528,15 @@ export class EditorPage {
     );
   }
 
+  setEdgeStrength(value: EdgeStrength): void {
+    const scan = this.scan();
+    const region = this.selected();
+    if (!scan || !region) return;
+    this.run(this.api.patchRegion(scan.id, region.id, { retouch_edge_strength: value }),
+      (updated) => this.replaceRegion(updated, true),
+    );
+  }
+
   setOutputScale(value: string): void {
     const scan = this.scan();
     const region = this.selected();
@@ -568,6 +578,7 @@ export class EditorPage {
         paper_mesh: region.retouch_paper_mesh,
         paper_embossed: region.retouch_paper_embossed,
         light_corners: region.retouch_light_corners,
+        edge_strength: region.retouch_edge_strength,
         output_scale: region.retouch_output_scale,
       }),
       (result) => {

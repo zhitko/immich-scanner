@@ -47,13 +47,142 @@ def corner_context(image: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.
 def blend_corner_fill(image: np.ndarray, filled: np.ndarray, mask: np.ndarray) -> np.ndarray:
     """Restore source dimensions and use model pixels only inside the repair margin."""
     h, w = image.shape[:2]
-    filled = cv2.resize(filled, (w, h), interpolation=cv2.INTER_LINEAR)
+    original_mask = mask
+    mask = _validated_fill_mask(image, filled, mask)
+    if not mask.any():
+        return image.copy()
+    filled = cv2.resize(np.nan_to_num(filled), (w, h), interpolation=cv2.INTER_LINEAR)
     radius = max(2, round(max(h, w) / 1536 * 2))
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
     expanded = cv2.dilate(mask.astype(np.uint8), kernel).astype(np.float32)
     soft = cv2.GaussianBlur(expanded, (0, 0), max(1, radius / 2))
     soft[mask] = 1
+    soft[original_mask & ~mask] = 0
     return image * (1 - soft[..., None]) + filled * soft[..., None]
+
+
+def _fill_features(rgb: np.ndarray) -> np.ndarray:
+    """Brightness and chroma: a red blotch can have plausible luminance."""
+    return np.column_stack((rgb.mean(1), rgb[:, 0] - rgb[:, 1], rgb[:, 2] - rgb[:, 1]))
+
+
+def _validated_fill_mask(image: np.ndarray, filled: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Reject a bad fill as a unit, without vetoing repairs at other corners."""
+    size = filled.shape[1], filled.shape[0]
+    source = cv2.resize(image, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+    holes = cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_AREA) > 0
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(holes.astype(np.uint8))
+    keep = np.zeros(count, bool)
+    radius = max(5, round(min(holes.shape) * .02))
+    for label in range(1, count):
+        x, y, w, h, _ = stats[label]
+        roi = np.s_[max(0, y - radius):y + h + radius, max(0, x - radius):x + w + radius]
+        region = labels[roi] == label
+        distance = cv2.distanceTransform((~region).astype(np.uint8), cv2.DIST_L2, 3)
+        ring = (distance > 1) & (distance <= radius) & ~holes[roi]
+        if not ring.any():
+            continue
+        reference = source[roi][ring]
+        proposal = filled[roi][region].astype(np.float32)
+        low, high = np.percentile(_fill_features(reference), [1, 99], axis=0)
+        values = _fill_features(proposal)
+        tolerance = np.array([28, 18, 18])
+        outlier = np.any((values < low - tolerance) | (values > high + tolerance), axis=1)
+        if not np.isfinite(values).all() or outlier.mean() > .03:
+            continue
+        # A sharp new seam can still be inside the range of a busy scene.
+        seam = (distance > 0) & (distance <= 1.5) & ~holes[roi]
+        if seam.any():
+            kernel = np.ones((3, 3), np.float32)
+            weight = cv2.filter2D(region.astype(np.float32), -1, kernel)[seam]
+            adjacent = cv2.filter2D(filled[roi] * region[..., None], -1, kernel)[seam]
+            jump = np.abs(adjacent / weight[:, None] - source[roi][seam]).mean(1)
+            if np.mean(jump > 42) > .2:
+                continue
+        keep[label] = True
+    accepted = cv2.resize(
+        keep[labels].astype(np.uint8), mask.shape[::-1], interpolation=cv2.INTER_NEAREST
+    )
+    return mask & accepted.astype(bool)
+
+
+def _opaque_strip(view: np.ndarray, candidate: np.ndarray, short: int) -> np.ndarray:
+    """A paper strip has a quiet surface and a distinct inner boundary.
+
+    Measure the unsmoothed scene along the edge: averaging across columns
+    first can make an arcade, a staircase or fur look like blank paper.
+    """
+    depth = min(view.shape[1], max(8, round(short * .1)))
+    gray = view[:, :depth].mean(2)
+    rows = np.arange(len(view))
+    width = candidate[:, :depth].sum(1).astype(int)
+    # Look for a step close to the proposed boundary, not at a distant object.
+    pos = np.arange(depth - 1)[None, :]
+    steps = gray[:, :-1] - gray[:, 1:]
+    near = np.abs(pos - (width[:, None] - 2)) <= max(2, round(short * .006))
+    jump = np.where(near, steps, 0).max(1)
+    core = np.arange(depth)[None, :] < np.maximum(1, width[:, None] * .65)
+    span = np.ptp(np.where(core, gray, gray[:, :1]), axis=1)
+    level = gray[rows, np.minimum(width // 3, depth - 1)]
+    window = max(5, round(short * .025))
+    kernel = np.ones((window, 1), np.uint8)
+    spread = cv2.morphologyEx(level[:, None], cv2.MORPH_GRADIENT, kernel).ravel()
+    quiet = (span < 12) & (spread < 16)
+    strong = (jump > 24) & quiet & (level > 205)
+    # Near-uniform scanner stock can have a weak colour-only boundary.
+    weak = (width <= max(3, short * .03)) & (span < 2) & (spread < 3) & (jump < 24)
+    # Only bridge a gap when the surface is still uniform across its depth.
+    weak = cv2.morphologyEx(weak.astype(np.uint8)[:, None], cv2.MORPH_CLOSE,
+                            np.ones((2 * window + 1, 1), np.uint8)).ravel().astype(bool)
+    supported = (strong | weak) & (width > 0)
+    run = max(3, round(short * .045))
+    support = cv2.blur(supported.astype(np.float32)[:, None], (1, run)).ravel()
+    # A bright paper rim can taper to a few pixels or curve at a corner.
+    # Require a consistent rim over a long run before relaxing the step test.
+    rim = (gray[:, 0] > 185) & (gray[:, 0] - gray[:, -1] > 30) & (width > 0)
+    accepted = (support > .55) & (quiet | (span < 2))
+    # A short run of white fur or clothing may meet the local test but
+    # cannot establish a scanner rim across the side on its own.
+    if np.mean(supported) < .10:
+        accepted[:] = False
+    if rim.mean() > .55:
+        flat_stock = (level > 225) & (span < 16) & (spread < 12)
+        narrow = (width <= .025 * short) & (gray[:, 0] - gray[:, 6] > 30)
+        accepted |= flat_stock | narrow | ((level > 200) & quiet & rim)
+        # Follow a confirmed pale rim into a rounded worn corner. The
+        # detector's width can include the entire soft transition there.
+        reference = np.median(gray[rim, 0])
+        if reference > 205:
+            limit = np.minimum(width, round(short * .08))
+            paper = (gray > reference - 20) & (np.arange(depth) < limit[:, None])
+            contiguous = np.logical_and.accumulate(paper, axis=1)
+            result = candidate & accepted[:, None]
+            result[:, :depth] |= contiguous.astype(np.uint8)
+            # A rounded rim can lose its reference band at the very end.
+            # Do not leave a sliver of damaged paper as context for LaMa.
+            reach = max(2, round(short * .025))
+            for edge, tones in ((result, gray), (result[::-1], gray[::-1])):
+                if np.mean(edge[:reach, 0]) < .5:
+                    continue
+                surface = tones[:reach] > reference - 35
+                edge[:reach, :depth] |= np.logical_and.accumulate(surface, axis=1).astype(
+                    np.uint8
+                )
+                # A broad curve with a soft transition needs clean context
+                # beyond the halo. Do not expand a sharp, straight border.
+                length = round(short * .23)
+                widths = edge[:length, :depth].sum(1).astype(int)
+                tip = np.median(widths[:reach])
+                if tip < short * .04 or tip < 2 * np.median(widths[-reach:]):
+                    continue
+                outside = tones[np.arange(length), np.minimum(widths, depth - 1)]
+                if np.mean((widths > 0) & (outside > reference - 40)) < .5:
+                    continue
+                pad = max(2, round(short * .018))
+                kernel = np.ones((pad + 1, 2 * pad + 1), np.uint8)
+                edge[:length, :depth] = cv2.dilate(edge[:length, :depth], kernel)
+            return result
+    return candidate & accepted[:, None]
 
 
 def _border_mask(sample: np.ndarray) -> np.ndarray:
@@ -67,7 +196,11 @@ def _border_mask(sample: np.ndarray) -> np.ndarray:
         # A scanner frame is a thin, straight, dark run along most of an edge.
         baseline = np.median(view[:, depth:reference], axis=1)
         dark = np.mean(baseline[:, None] - view[:, :frame_depth], axis=2)
-        columns = np.mean(dark > 22, axis=0) > 0.65
+        # Test uniformity along each column, not across the frame: a thin
+        # black line often has a pale outer lip and antialiased transitions.
+        columns = (np.mean(dark > 22, axis=0) > .85) & (
+            np.std(view[:, :frame_depth].mean(2), axis=0) < 12
+        )
         frame = 0
         for x in range(frame_depth):
             if columns[x]:
@@ -79,7 +212,8 @@ def _border_mask(sample: np.ndarray) -> np.ndarray:
                 hits = np.flatnonzero(row)
                 if len(hits) and hits[0] <= frame and hits[-1] < depth - 1:
                     target[y, :int(hits[-1]) + 2] = 1
-        target |= _bright_edge_strip(view, short, frame)
+        strip = _bright_edge_strip(view, short, frame)
+        target[:, frame:] |= _opaque_strip(view[:, frame:], strip[:, frame:], short)
     return result
 
 
@@ -159,7 +293,7 @@ def _bright_edge_strip(view: np.ndarray, short: int, frame: int) -> np.ndarray:
     return result
 
 
-def normalize_edge_fade(image: np.ndarray) -> np.ndarray:
+def normalize_edge_fade(image: np.ndarray, strength: int = 100) -> np.ndarray:
     """Subtract a bounded, smooth edge veil while retaining local texture.
 
     Fit RGB shadow/midtone profiles to a linear scene trend plus a decaying
@@ -218,10 +352,70 @@ def normalize_edge_fade(image: np.ndarray) -> np.ndarray:
     # differences. This is still a faded-print assumption, bounded below.
     field = np.maximum(field, _red_edge_veil(sample))
     field = np.maximum(field, _narrow_edge_veil(sample))
+    field = np.maximum(field, _strip_veil(sample))
+    field *= strength / 100
     h, w = image.shape[:2]
     correction = cv2.resize(field, (w, h), interpolation=cv2.INTER_LINEAR)
     result = np.clip(as_float_rgb(image) - correction, 0, 255)
     return as_byte_rgb(result) if image.dtype == np.uint8 else result
+
+
+def _strip_veil(sample: np.ndarray) -> np.ndarray:
+    """Estimate a shared RGB light leak, including peaks just inside the edge.
+
+    Independent sections must agree on the excess. Subtract a smooth profile
+    rather than replacing pixels; retain the scene's high-frequency detail.
+    """
+    short = min(sample.shape[:2])
+    field = np.zeros_like(sample)
+    depth = round(short * .20)
+    if depth < 24:
+        return field
+    end = round(depth * .65)
+    for view, target in zip(_edge_views(sample), _edge_views(field), strict=True):
+        profiles = np.array([np.median(part, axis=0)
+                             for part in np.array_split(view[:, :depth], 12)])
+        delta = profiles - np.median(profiles[:, end:], axis=1, keepdims=True)
+        profile = np.median(delta, axis=0)
+        smooth = cv2.GaussianBlur(profile[None], (0, 1), max(1, short * .008))[0]
+        light = smooth.mean(1)
+        peak = int(light[:end].argmax())
+        if peak > depth * .45 or light[peak] < 14:
+            continue
+        # Reject linear sky gradients, isolated highlights and staircase-like
+        # profiles. A detached peak needs a sustained rise on its outer side.
+        if light[end - 1] > .22 * light[peak] or np.diff(light[peak:end]).clip(0).sum() > 5:
+            continue
+        if np.mean(delta[:, peak].mean(1) > light[peak] * .45) < .83:
+            continue
+        colored = np.ptp(smooth[peak]) > 8 and np.min(smooth[peak]) > 5
+        detached = peak > depth * .12 and light[peak] - light[0] > 3
+        dark_print = light[peak] > 75 and np.median(profiles[:, end:]) < 95
+        # A neutral leak should decay smoothly from the boundary and flatten
+        # well before the reference strip. Reject linear sky and abrupt steps.
+        neutral = (
+            peak <= depth * .05 and light[peak] >= 20
+            and light[end // 2] < .45 * light[peak]
+            and light[end - 1] < .14 * light[peak]
+            and np.mean(delta[:, peak].mean(1) > light[peak] * .45) >= .9
+            and np.min(np.diff(light[:end])) > -.09 * light[peak]
+        )
+        if not (colored or detached or dark_print or neutral):
+            continue
+        # Avoid interpreting an abrupt paper boundary or a broad bright sky
+        # as a veil. Limit the correction even for severely washed-out prints.
+        if np.min(np.diff(light[:end])) < -light[peak] * .22:
+            continue
+        taper = np.clip((end - np.arange(end)) / (depth * .2), 0, 1)
+        if neutral and not colored:
+            correction = np.clip(light[:end, None] * .94, 0, 55) * taper[:, None]
+        else:
+            correction = np.clip(smooth[:end] * .8, 0, 40) * taper[:, None]
+        # A dark silhouette crossing the band must not be clipped to black.
+        floor = cv2.GaussianBlur(view[:, :end], (0, 0), max(1, short * .006))
+        correction = np.minimum(correction[None], floor * .45)
+        target[:, :end] = np.maximum(target[:, :end], correction)
+    return field
 
 
 def _narrow_edge_veil(sample: np.ndarray) -> np.ndarray:
@@ -368,6 +562,20 @@ def light_corner_mask(image: np.ndarray) -> np.ndarray:
             if area < 2 or not np.any(seeds & component):
                 continue
             if not (component[:edge].any() or component[:, :edge].any()):
+                continue
+            # Textured objects touching the frame are not missing paper. A
+            # genuine chip has a bright, nearly uniform interior, even when
+            # the antialiased perimeter blends into a much darker background.
+            inside = cv2.erode(component.astype(np.uint8), np.ones((3, 3), np.uint8))
+            values = light[ys, xs][:reach, :reach]
+            pixels = values[inside.astype(bool)] if inside.any() else values[component]
+            if np.median(pixels) < 210 or np.std(pixels) > 12:
+                continue
+            # A smooth sky gradient can be bright and flat too. Require a
+            # real discontinuity between the component and its neighbours.
+            local = values[max(0, y-2):y+ch+2, max(0, x-2):x+cw+2]
+            gradient = cv2.morphologyEx(local, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+            if np.max(gradient) < 32:
                 continue
             target[component] = 1
     if not mask.any():

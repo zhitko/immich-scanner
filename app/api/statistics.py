@@ -70,7 +70,7 @@ def get_statistics(session: Session = Depends(get_session)) -> StatisticsOut:
         **{
             f"retouched_{step}": 0
             for step in RetouchOptions.__dataclass_fields__
-            if step != "output_scale"
+            if step not in {"output_scale", "edge_strength"}
         },
     }
     # A signature is saved only after a successful retouch. Current switches may
@@ -85,6 +85,6 @@ def get_statistics(session: Session = Depends(get_session)) -> StatisticsOut:
         options = options_from_token(signature.rpartition("|")[2])
         if options is not None:
             for step in RetouchOptions.__dataclass_fields__:
-                if step != "output_scale" and getattr(options, step):
+                if step not in {"output_scale", "edge_strength"} and getattr(options, step):
                     retouches[f"retouched_{step}"] += count
     return StatisticsOut(**scans, **photos, **retouches)

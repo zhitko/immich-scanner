@@ -1,12 +1,13 @@
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 
 import { ArchiveApi, httpError } from './api';
+import { EdgeStrengthControl } from './edge-strength';
 import { HelpTip } from './help-tip';
 import { Album, ModelProgress, RetouchModel, ScannerDevice, Settings } from './models';
 
 @Component({
   selector: 'app-settings-page',
-  imports: [HelpTip],
+  imports: [HelpTip, EdgeStrengthControl],
   templateUrl: './settings-page.html',
 })
 export class SettingsPage {

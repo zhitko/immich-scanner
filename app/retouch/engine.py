@@ -109,7 +109,7 @@ class OnnxRetoucher:
             elif budget is not None:
                 budget.add(1)
             _announce(on_stage, "Normalizing faded edges")
-            result = normalize_edge_fade(result)
+            result = normalize_edge_fade(result, options.edge_strength)
             if budget is not None:
                 budget.add(1)
         for selected, stage, process in (

@@ -38,6 +38,7 @@ class ArchiveSettings:
     retouch_paper_mesh: bool = False
     retouch_paper_embossed: bool = False
     retouch_light_corners: bool = False
+    retouch_edge_strength: int = 100
     retouch_output_scale: int = 4
 
 
@@ -89,6 +90,7 @@ def load_settings(session: Session) -> ArchiveSettings:
         retouch_paper_mesh=_flag(stored.get("retouch_paper_mesh")),
         retouch_paper_embossed=_flag(stored.get("retouch_paper_embossed")),
         retouch_light_corners=_flag(stored.get("retouch_light_corners")),
+        retouch_edge_strength={"50": 50, "125": 125}.get(stored.get("retouch_edge_strength"), 100),
         retouch_output_scale=2 if stored.get("retouch_output_scale") == "2" else 4,
     )
 
@@ -120,6 +122,7 @@ def save_settings(session: Session, settings: ArchiveSettings) -> None:
         "retouch_paper_mesh": _format_flag(settings.retouch_paper_mesh),
         "retouch_paper_embossed": _format_flag(settings.retouch_paper_embossed),
         "retouch_light_corners": _format_flag(settings.retouch_light_corners),
+        "retouch_edge_strength": str(settings.retouch_edge_strength),
         "retouch_output_scale": str(settings.retouch_output_scale),
     }
     for key, value in values.items():
@@ -164,6 +167,7 @@ def seed_settings(session: Session, process: Settings) -> None:
         retouch_paper_mesh=current.retouch_paper_mesh,
         retouch_paper_embossed=current.retouch_paper_embossed,
         retouch_light_corners=current.retouch_light_corners,
+        retouch_edge_strength=current.retouch_edge_strength,
         retouch_output_scale=current.retouch_output_scale,
     )
     if seeded != current or not session.get(Setting, "output_format"):
@@ -207,6 +211,7 @@ def retouch_columns(settings: ArchiveSettings) -> dict[str, bool | int]:
         "retouch_paper_mesh": settings.retouch_paper_mesh,
         "retouch_paper_embossed": settings.retouch_paper_embossed,
         "retouch_light_corners": settings.retouch_light_corners,
+        "retouch_edge_strength": settings.retouch_edge_strength,
         "retouch_output_scale": settings.retouch_output_scale,
     }
 

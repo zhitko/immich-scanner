@@ -1,3 +1,5 @@
+export type EdgeStrength = 50 | 100 | 125;
+
 export interface Statistics {
   scans: number;
   scans_uploaded: number;
@@ -76,6 +78,7 @@ export interface Region {
   retouch_paper_mesh: boolean;
   retouch_paper_embossed: boolean;
   retouch_light_corners: boolean;
+  retouch_edge_strength?: EdgeStrength;
   retouch_output_scale: 2 | 4;
   upload_source: 'crop' | 'retouch';
   retouch_status: string;
@@ -200,6 +203,7 @@ export interface Settings {
   retouch_paper_mesh: boolean;
   retouch_paper_embossed: boolean;
   retouch_light_corners: boolean;
+  retouch_edge_strength?: EdgeStrength;
   retouch_output_scale: 2 | 4;
 }
 
@@ -278,6 +282,7 @@ export interface RetouchChoice {
   paper_mesh: boolean;
   paper_embossed: boolean;
   light_corners: boolean;
+  edge_strength?: EdgeStrength;
   output_scale: 2 | 4;
 }
 
@@ -314,6 +319,7 @@ export interface RetouchPatch {
   retouch_paper_mesh?: boolean;
   retouch_paper_embossed?: boolean;
   retouch_light_corners?: boolean;
+  retouch_edge_strength?: EdgeStrength;
   retouch_output_scale?: 2 | 4;
   upload_source?: 'crop' | 'retouch';
 }

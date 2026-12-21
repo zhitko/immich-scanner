@@ -85,6 +85,7 @@ class RegionOut(BaseModel):
     retouch_paper_mesh: bool
     retouch_paper_embossed: bool
     retouch_light_corners: bool
+    retouch_edge_strength: Literal[50, 100, 125]
     retouch_output_scale: Literal[2, 4]
     upload_source: Literal["crop", "retouch"]
     retouch_status: str
@@ -193,6 +194,7 @@ class RegionPatch(BaseModel):
     retouch_paper_mesh: bool | None = None
     retouch_paper_embossed: bool | None = None
     retouch_light_corners: bool | None = None
+    retouch_edge_strength: Literal[50, 100, 125] | None = None
     retouch_output_scale: Literal[2, 4] | None = None
     upload_source: Literal["crop", "retouch"] | None = None
 
@@ -237,6 +239,7 @@ class RetouchRequest(BaseModel):
     paper_mesh: bool = False
     paper_embossed: bool = False
     light_corners: bool = False
+    edge_strength: Literal[50, 100, 125] = 100
     output_scale: Literal[2, 4] = 4
 
     @model_validator(mode="after")
@@ -377,6 +380,7 @@ class SettingsOut(BaseModel):
     retouch_paper_mesh: bool
     retouch_paper_embossed: bool
     retouch_light_corners: bool
+    retouch_edge_strength: Literal[50, 100, 125]
     retouch_output_scale: Literal[2, 4]
 
 
@@ -407,6 +411,7 @@ class SettingsUpdate(BaseModel):
     retouch_paper_mesh: bool = False
     retouch_paper_embossed: bool = False
     retouch_light_corners: bool = False
+    retouch_edge_strength: Literal[50, 100, 125] = 100
     retouch_output_scale: Literal[2, 4] = 4
 
     @model_validator(mode="after")
