@@ -162,6 +162,7 @@ def create_mock_app() -> FastAPI:
         return {
             "id": asset_id,
             "isFavorite": asset["isFavorite"],
+            "localDateTime": asset.get("dateTimeOriginal"),
             "visibility": asset.get("visibility", "timeline"),
             "exifInfo": {key: asset.get(key) for key in (
                 "description", "dateTimeOriginal", "latitude", "longitude", "rating"

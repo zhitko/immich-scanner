@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     database_url: str = ""
     immich_base_url: str = ""
     immich_api_key: str = ""
+    photo_utc_offset_minutes: int = Field(default=0, ge=-720, le=840)
     static_dir: Path = Path("static")
     host: str = "0.0.0.0"
     port: int = 8000

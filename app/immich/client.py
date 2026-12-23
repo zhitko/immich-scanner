@@ -1,4 +1,6 @@
 from contextlib import suppress
+from datetime import datetime
+from time import sleep
 
 import httpx
 
@@ -149,6 +151,32 @@ class ImmichClient:
         if unknown:
             raise ImmichError(f"refusing to send unknown asset fields: {sorted(unknown)}")
         self._json("PUT", f"/assets/{asset_id}", json=payload)
+        if metadata.date_time_original:
+            self._verify_date(asset_id, metadata.date_time_original)
+
+    def _verify_date(self, asset_id: str, value: str) -> None:
+        # Immich updates EXIF and the timeline asynchronously after the PUT.
+        expected = datetime.fromisoformat(value)
+        path = f"/assets/{asset_id}"
+        for delay in (0.25, 0.5, 1, 2, 4, 8):
+            sleep(delay)
+            asset = self._json("GET", path)
+            if not isinstance(asset, dict) or asset.get("id") != asset_id or asset.get("isTrashed"):
+                raise ImmichError(f"invalid or trashed asset {asset_id}")
+            exif = asset.get("exifInfo") or {}
+            original = exif.get("dateTimeOriginal") if isinstance(exif, dict) else None
+            local = asset.get("localDateTime")
+            if isinstance(original, str) and isinstance(local, str):
+                with suppress(ValueError):
+                    if (
+                        datetime.fromisoformat(original) == expected
+                        and datetime.fromisoformat(local).date() == expected.date()
+                    ):
+                        return
+        raise ImmichError(
+            f"Immich date mismatch for {asset_id}: expected {value}, "
+            f"dateTimeOriginal={original}, localDateTime={local}"
+        )
 
     def get_asset(self, asset_id: str) -> AssetDetails:
         asset = self._json("GET", f"/assets/{asset_id}")

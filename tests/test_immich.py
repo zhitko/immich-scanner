@@ -60,6 +60,34 @@ def test_client_matches_the_v3_asset_contract() -> None:
     client.close()
 
 
+@pytest.mark.parametrize("stale", ["temporary", "exif", "timeline"])
+def test_update_waits_for_immich_date_and_timeline(monkeypatch, stale: str) -> None:
+    monkeypatch.setattr("app.immich.client.sleep", lambda _: None)
+    methods = []
+
+    def respond(request):
+        methods.append(request.method)
+        if request.method == "PUT":
+            return httpx.Response(204)
+        original = "1972-06-30T21:00:00Z" if stale != "exif" else "1972-01-01T09:00:00Z"
+        local = "1972-06-30" if stale == "timeline" or len(methods) == 2 else "1972-07-01"
+        return httpx.Response(200, json={
+            "id": "a", "exifInfo": {"dateTimeOriginal": original},
+            "localDateTime": local + "T00:00:00Z",
+        })
+
+    with httpx.Client(base_url="http://immich/api", transport=httpx.MockTransport(respond)) as http:
+        client = ImmichClient("http://unused.example", "test-key", http=http)
+        metadata = AssetMetadata("", False, "1972-07-01T00:00:00+03:00")
+        if stale == "temporary":
+            client.update_asset("a", metadata)
+            assert methods == ["PUT", "GET", "GET"]
+        else:
+            with pytest.raises(ImmichError, match="date mismatch"):
+                client.update_asset("a", metadata)
+            assert methods.count("PUT") == 1
+
+
 @pytest.mark.parametrize("error_field", ["error", "errorMessage"])
 def test_album_add_accepts_existing_membership(error_field: str) -> None:
     def respond(request):

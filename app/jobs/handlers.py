@@ -2,7 +2,7 @@ import hashlib
 import json
 import logging
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import select
@@ -96,7 +96,9 @@ def handle_upload(session: Session, job, services: Services) -> None:
                             **_export_args(services, scan, region, stored), cropped=cropped
                         )
                         del cropped
-                    _upload_region(session, gateway, region, photo)
+                    _upload_region(
+                        session, gateway, region, photo, services.settings.photo_utc_offset_minutes
+                    )
                     session.commit()
                 except Exception as exc:
                     session.rollback()
@@ -282,7 +284,9 @@ def _export_photo(
     )
 
 
-def _upload_region(session, gateway, region, photo: PhotoUpload | None) -> None:
+def _upload_region(
+    session, gateway, region, photo: PhotoUpload | None, offset_minutes: int
+) -> None:
     if photo is not None:
         signature = content_signature(region)
         if region.immich_asset_id:
@@ -304,12 +308,15 @@ def _upload_region(session, gateway, region, photo: PhotoUpload | None) -> None:
         if not region.immich_asset_id:
             raise ImmichError("asset id missing before metadata update")
         taken = region.taken_at if isinstance(region.taken_at, datetime) else None
+        local_zone = timezone(timedelta(minutes=offset_minutes))
         gateway.update_asset(
             region.immich_asset_id,
             AssetMetadata(
                 description=region.description or "",
                 is_favorite=region.is_favorite,
-                date_time_original=format_immich_datetime(taken) if taken else None,
+                date_time_original=(
+                    taken.astimezone(local_zone).isoformat(timespec="seconds") if taken else None
+                ),
                 latitude=region.latitude,
                 longitude=region.longitude,
                 rating=region.rating,
