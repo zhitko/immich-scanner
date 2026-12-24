@@ -1117,7 +1117,7 @@ def test_uploaded_retouch_survives_processing_revision(client, app_bundle) -> No
 
     with services.session_factory() as session:
         region = session.get(Region, region_id)
-        region.retouch_signature = region.retouch_signature.replace("|color-v4", "")
+        region.retouch_signature = region.retouch_signature.replace("|color-v5", "")
         geometry = region.retouch_signature.rpartition("|")[0]
         region.uploaded_crop_signature = f"{geometry}|retouch|{region.retouch_signature}"
         region.immich_asset_id = "uploaded-asset"

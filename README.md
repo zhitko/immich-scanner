@@ -190,7 +190,10 @@ Qualifying prints use bounded channel curves estimated from those patches, exclu
 borders, clipping, and high texture. Correction strength follows reference confidence
 and runs before contrast expansion; no extra controls are required. Other prints use
 the standard endpoint/midtone balance. Both methods assume broadly neutral scene
-content and cannot reconstruct lost original colors. **Restore contrast** expands washed-out
+content and cannot reconstruct lost original colors. If that balance would invert a
+red-faded print into cyan, a conservative median neutralization is used instead.
+When the remaining dyes are only a heavy red cast, a green/magenta split, or a
+leftover green field with almost no real saturation, the result is stored as grayscale. **Restore contrast** expands washed-out
 black and white levels and gently balances broad brightness gradients by lifting shaded
 areas and holding back bright ones, including in black-and-white photos. It also reduces
 broad haze by gently lowering raised local black levels where nearby detail supports it.

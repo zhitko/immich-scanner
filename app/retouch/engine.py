@@ -33,7 +33,7 @@ from app.retouch.imageops import (
     unit_to_rgb,
     warp_face,
 )
-from app.retouch.levels import correct_color_cast, restore_contrast
+from app.retouch.levels import collapse_unrecoverable_color, correct_color_cast, restore_contrast
 from app.retouch.options import RetouchOptions
 from app.retouch.paper import reduce_paper_embossed, reduce_paper_mesh
 from app.retouch.session import open_session
@@ -170,6 +170,8 @@ class OnnxRetoucher:
             result = restore_contrast(result)
             if budget is not None:
                 budget.add(1)
+        if options.color_balance:
+            result = collapse_unrecoverable_color(result)
         if options.colorize:
             _announce(on_stage, "Colorizing")
             result = self._colorize(result)

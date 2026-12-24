@@ -2,7 +2,12 @@ import numpy as np
 import pytest
 
 from app.retouch.engine import OnnxRetoucher
-from app.retouch.levels import _restore_red_fade, correct_color_cast, restore_contrast
+from app.retouch.levels import (
+    _restore_red_fade,
+    collapse_unrecoverable_color,
+    correct_color_cast,
+    restore_contrast,
+)
 from app.retouch.options import RetouchOptions, option_token, options_from_token
 
 
@@ -57,6 +62,65 @@ def test_automatic_red_fade_restores_neutrals_without_cyan_overshoot() -> None:
     assert result.dtype == np.float32
     np.testing.assert_array_equal(image, before)
     np.testing.assert_allclose(correct_color_cast(image), result)
+
+
+def _unstable_red_midtones() -> np.ndarray:
+    # Red barely moves through the midtones while green and blue keep rising,
+    # so the dedicated red-fade curves are rejected as unstable.
+    ramp = np.tile(np.linspace(0, 1, 384, dtype=np.float32), (256, 1))
+    red = 174 + 6 * ramp + 22 * ramp ** 4
+    green = 126 + 52 * ramp
+    blue = 116 + 38 * ramp
+    return np.stack((red, green, blue), axis=2)
+
+
+def test_rejected_red_fade_does_not_invert_to_cyan() -> None:
+    image = _unstable_red_midtones()
+    assert _restore_red_fade(image, image) is None
+    result = restore_contrast(correct_color_cast(image))
+    central = result[:, 40:340]
+    assert np.median(central[:, :, 0] - central[:, :, 1:].mean(axis=2)) > -4
+    assert np.median(result[:, :, 0] - result[:, :, 1]) > -4
+
+
+def test_split_dye_cast_collapses_to_gray() -> None:
+    image = np.full((48, 64, 3), (116, 116, 116), dtype=np.uint8)
+    image[:, :32] = (110, 122, 112)
+    image[:, 32:] = (122, 110, 120)
+    result = collapse_unrecoverable_color(image)
+    np.testing.assert_array_equal(result[:, :, 0], result[:, :, 1])
+    np.testing.assert_array_equal(result[:, :, 1], result[:, :, 2])
+
+
+def test_green_dominant_cast_collapses_to_gray() -> None:
+    image = np.full((48, 64, 3), (110, 122, 112), dtype=np.uint8)
+    result = collapse_unrecoverable_color(image)
+    np.testing.assert_array_equal(result[:, :, 0], result[:, :, 1])
+    np.testing.assert_array_equal(result[:, :, 1], result[:, :, 2])
+
+
+def test_faded_cyan_scene_is_not_collapsed() -> None:
+    image = np.zeros((48, 64, 3), dtype=np.uint8)
+    image[:, :32] = (72, 84, 90)
+    image[:, 32:] = (70, 82, 74)
+    result = collapse_unrecoverable_color(image)
+    np.testing.assert_array_equal(result, image)
+
+
+def test_leftover_red_cast_collapses_to_gray() -> None:
+    image = np.full((48, 64, 3), (168, 112, 104), dtype=np.uint8)
+    image[8:40, 8:56] = (150, 108, 100)
+    result = collapse_unrecoverable_color(image)
+    np.testing.assert_array_equal(result[:, :, 0], result[:, :, 1])
+    np.testing.assert_array_equal(result[:, :, 1], result[:, :, 2])
+
+
+def test_recoverable_scene_color_is_not_collapsed() -> None:
+    image = np.zeros((48, 64, 3), dtype=np.uint8)
+    image[:, :32] = (70, 120, 180)
+    image[:, 32:] = (60, 140, 70)
+    result = collapse_unrecoverable_color(image)
+    np.testing.assert_array_equal(result, image)
 
 
 def test_consistent_red_offset_does_not_return_after_contrast() -> None:

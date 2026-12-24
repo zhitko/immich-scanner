@@ -159,7 +159,7 @@ def expected_retouch_signature(region: Region) -> str:
     if region.retouch_contrast:
         revision += "|contrast-v3"
     if region.retouch_color_balance:
-        revision += "|color-v4"
+        revision += "|color-v5"
     if region.retouch_paper_mesh or region.retouch_paper_embossed:
         revision += "|paper-v1"
     return f"{geometry_signature(region)}{revision}|{option_token(options_from_region(region))}"

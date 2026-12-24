@@ -28,6 +28,8 @@ def correct_color_cast(image: np.ndarray) -> np.ndarray:
     brightness remains near the scan. Cap gain and skip nearly flat channels to
     avoid amplifying scanner noise in blank prints or missing color information.
     Red-faded scans use automatically estimated reference curves instead.
+    A correction that would invert a red print into cyan is replaced with a
+    conservative median neutralization.
     """
     source = image
     image = as_float_rgb(image)
@@ -38,15 +40,16 @@ def correct_color_cast(image: np.ndarray) -> np.ndarray:
         return source.copy()
     faded = _restore_red_fade(image, sample)
     if faded is not None:
-        return as_byte_rgb(faded) if source.dtype == np.uint8 else faded
-    target_low, target_high = float(np.mean(low)), float(np.mean(high))
-    gain = np.clip((target_high - target_low) / span, 0.5, 3.0)
-    midpoint = (low + high) / 2
-    target_midpoint = (target_low + target_high) / 2
-    result = np.clip(
-        (image - midpoint.astype(np.float32)) * gain.astype(np.float32) + target_midpoint, 0, 255
-    ).astype(np.float32)
-    result = _balance_faded_midtones(result, low, high)
+        result = faded
+    else:
+        target_low, target_high = float(np.mean(low)), float(np.mean(high))
+        gain = np.clip((target_high - target_low) / span, 0.5, 3.0)
+        midpoint = (low + high) / 2
+        target_midpoint = (target_low + target_high) / 2
+        shifted = (image - midpoint.astype(np.float32)) * gain.astype(np.float32)
+        result = np.clip(shifted + target_midpoint, 0, 255).astype(np.float32)
+        result = _balance_faded_midtones(result, low, high)
+    result = _avoid_cyan_overshoot(image, result, sample)
     return as_byte_rgb(result) if source.dtype == np.uint8 else result
 
 
@@ -136,6 +139,61 @@ def _restore_red_fade(image: np.ndarray, sample: np.ndarray) -> np.ndarray | Non
                 pixels + np.interp(pixels, knots, offsets), 0, 255
             )
     return result
+
+
+def _red_dominance(sample: np.ndarray) -> float:
+    return float(np.median(sample[:, :, 0] - sample[:, :, 1:].mean(axis=2)))
+
+
+def _neutralize_channel_medians(image: np.ndarray, sample: np.ndarray) -> np.ndarray:
+    """Remove a common cast by matching channel medians, without stretching endpoints."""
+    median = np.median(sample.reshape(-1, 3), axis=0)
+    offset = np.clip(float(median.mean()) - median, -80, 80).astype(np.float32)
+    return np.clip(image + offset, 0, 255)
+
+
+def _avoid_cyan_overshoot(
+    original: np.ndarray, corrected: np.ndarray, sample: np.ndarray
+) -> np.ndarray:
+    """Keep a red-faded print from being pushed past neutral into cyan.
+
+    Endpoint alignment can invert a strongly red scan when the dedicated red-fade
+    curves are rejected as unstable. Matching channel medians removes the cast
+    without that inversion.
+    """
+    if _red_dominance(sample) < 20:
+        return corrected
+    if _red_dominance(_sample(corrected)) >= -4:
+        return corrected
+    return _neutralize_channel_medians(original, sample)
+
+
+def collapse_unrecoverable_color(image: np.ndarray) -> np.ndarray:
+    """Drop leftover dye color when fading left only a cast or false hues.
+
+    After correction, a print whose remaining chroma is a heavy uniform red
+    cast, a green/magenta split, or a leftover green field with almost no
+    real saturation, no longer holds usable color. Store luminance so later
+    stages do not keep invented hues.
+    """
+    source = image
+    image = as_float_rgb(image)
+    sample = _sample(image)
+    saturation = float(np.median(np.max(sample, axis=2) - np.min(sample, axis=2)))
+    red, green, blue = sample[:, :, 0], sample[:, :, 1], sample[:, :, 2]
+    green_frac = float(np.mean((green > red + 8) & (green > blue + 8)))
+    magenta_frac = float(np.mean((red > green + 8) & (blue > green + 8)))
+    cyan_frac = float(np.mean((blue > red + 8) & (green > red + 4)))
+    split = saturation < 14 and green_frac > 0.05 and (
+        magenta_frac > 0.02
+        or (green_frac > 0.12 and cyan_frac < 0.05)
+    )
+    leftover_red = _red_dominance(sample) > 25 and saturation > 18
+    if not split and not leftover_red:
+        return source.copy() if source.dtype == np.uint8 else image
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    collapsed = np.repeat(gray[:, :, None], 3, axis=2)
+    return as_byte_rgb(collapsed) if source.dtype == np.uint8 else collapsed
 
 
 def _balance_faded_midtones(
